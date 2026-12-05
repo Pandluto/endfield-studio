@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>祀 · Jsspsi Studio</title>
+  <title>Endfield Studio</title>
   <link rel="icon" href="data:," />
-  <link rel="stylesheet" href="/style.css?v=54" />
+  <link rel="stylesheet" href="/style.css?v=58" />
   <script type="importmap">
   {"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}
   </script>
@@ -19,9 +19,9 @@
     <div class="loading-card">
       <div class="loading-spinner" aria-hidden="true">
         <span class="spinner-ring"></span>
-        <span class="spinner-glyph">祀</span>
+        <span id="loading-glyph" class="spinner-glyph">E</span>
       </div>
-      <div class="loading-title">祀 · Jsspsi Studio</div>
+      <div id="loading-title" class="loading-title">Endfield Studio</div>
       <div id="loading-status" class="loading-status">正在初始化渲染器与模型资源...</div>
       <div class="loading-bar-track">
         <div id="loading-bar-fill" class="loading-bar-fill" style="width: 8%;"></div>
@@ -48,12 +48,12 @@
 
     <!-- 1. Top-Left Home / Brand Button & LOL Map Walk HUD -->
     <div class="hud-top-left">
-      <button id="btn-home" class="floating-btn icon-btn home-btn" type="button" data-i18n-title="homeTooltip" title="祀 · Jsspsi Studio（重置视角）" aria-label="祀 · Jsspsi Studio">
+      <button id="btn-home" class="floating-btn icon-btn home-btn" type="button" data-i18n-title="homeTooltip" title="Endfield Studio（重置视角）" aria-label="Endfield Studio">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
           <path d="M3 10.5L12 3l9 7.5" />
           <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
         </svg>
-        <span class="home-tooltip" data-i18n="brandTitle">祀 · Jsspsi Studio</span>
+        <span id="brand-tooltip" class="home-tooltip" data-i18n="brandTitle">Endfield Studio</span>
       </button>
 
       <div id="map-walk-hud" class="map-walk-hud floating-card hidden" role="region" aria-label="地图漫步模式">
@@ -64,6 +64,10 @@
           <span id="walk-stamina-label" class="walk-stamina-label" data-i18n="walkStamina">体力</span>
           <div class="walk-stamina-track"><div id="walk-stamina-fill" class="walk-stamina-fill" style="width: 100%;"></div></div>
           <span id="walk-stamina-val" class="walk-stamina-val">100%</span>
+        </div>
+        <div id="vfx-loading-pill" class="vfx-loading-pill hidden" aria-live="polite">
+          <span class="vfx-loading-dot" aria-hidden="true"></span>
+          <span id="vfx-loading-text">特效加载中...</span>
         </div>
         <button id="btn-walk-exit" class="map-walk-btn map-walk-exit" type="button" data-i18n="walkExit">退出 (M)</button>
       </div>
@@ -370,10 +374,12 @@
         </button>
       </div>
       <div class="drawer-controls">
+        <div id="motion-operator-bar" class="motion-operator-bar hidden"></div>
         <div class="segmented" id="motion-tabs">
           <button type="button" class="seg-btn active" data-tab="featured" data-i18n="tabFeatured">精选</button>
           <button type="button" class="seg-btn" data-tab="all" data-i18n="tabAllMotions">全部动画</button>
         </div>
+        <div id="motion-category-pills" class="catalog-pills" aria-label="动作分类"></div>
         <div class="search-box">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
@@ -663,7 +669,7 @@
 
       <!-- LoL + Brawl Stars Skill Kit Bar (visible in Map Walk mode) -->
       <div id="walk-skill-dock" class="walk-skill-dock floating-card hidden" role="toolbar" aria-label="技能组与连招栏">
-        <button class="skill-slot" type="button" data-skill="attack" id="skill-btn-attack" title="普攻连段 (A / J)：点击自动锁定或拖拽方向连续5段重剑斩">
+        <button class="skill-slot" type="button" data-skill="attack" id="skill-btn-attack" title="普攻 (A / J)">
           <span class="skill-key">A</span>
           <svg class="skill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M14.5 17.5 3 6V3h3l11.5 11.5" />
@@ -679,16 +685,16 @@
 
         <div class="skill-divider"></div>
 
-        <button class="skill-slot" type="button" data-skill="q" id="skill-btn-q" title="战技 Q (河山共影)：三段连携召唤墨影灵体，二段蓄势冲击，三段墨莲终焉爆裂">
+        <button class="skill-slot" type="button" data-skill="q" id="skill-btn-q" title="战技 (Q)">
           <span class="skill-key">Q</span>
-          <img id="skill-icon-q" class="skill-icon-img" src="/textures/vfx_jsspsi/icons/icon_skill_jsspsi_01.png" alt="断锋" draggable="false" />
-          <span class="skill-name" data-i18n="skillQName">断锋</span>
+          <img id="skill-icon-q" class="skill-icon-img" src="/textures/vfx_jsspsi/icons/icon_skill_jsspsi_01.png" alt="战技" draggable="false" />
+          <span class="skill-name" data-i18n="skillQName">战技</span>
           <span class="skill-badge" id="skill-badge-q">1/3</span>
           <span class="skill-cd-mask"></span>
           <span class="skill-cd-text" id="skill-cd-q"></span>
         </button>
 
-        <button class="skill-slot" type="button" data-skill="w" id="skill-btn-w" title="连携技 W (霜墨连携)：跃起双段旋斩并触发地面冲击波">
+        <button class="skill-slot" type="button" data-skill="w" id="skill-btn-w" title="连携技 (W)">
           <span class="skill-key">W</span>
           <img id="skill-icon-w" class="skill-icon-img" src="/textures/vfx_jsspsi/icons/icon_combo_skill_jsspsi_01.png" alt="连携" draggable="false" />
           <span class="skill-name" data-i18n="skillWName">连携</span>
@@ -697,7 +703,7 @@
           <span class="skill-cd-text" id="skill-cd-w"></span>
         </button>
 
-        <button class="skill-slot" type="button" data-skill="e" id="skill-btn-e" title="突进 E / Space (霜影突进)：朝瞄准方向快速突进闪避">
+        <button class="skill-slot" type="button" data-skill="e" id="skill-btn-e" title="突进 (E / Space)">
           <span class="skill-key">E</span>
           <svg class="skill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
             <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
@@ -708,7 +714,7 @@
           <span class="skill-cd-text" id="skill-cd-e"></span>
         </button>
 
-        <button class="skill-slot skill-slot-ult" type="button" data-skill="r" id="skill-btn-r" title="终结技 R (极昼霜澜)：按住拖动瞄准 4m 冰霜结界落点，松手释放终焉爆裂">
+        <button class="skill-slot skill-slot-ult" type="button" data-skill="r" id="skill-btn-r" title="终结技 (R)">
           <span class="skill-key">R</span>
           <img id="skill-icon-r" class="skill-icon-img" src="/textures/vfx_jsspsi/icons/icon_ultimate_skill_jsspsi_01.png" alt="终结技" draggable="false" />
           <span class="skill-name" data-i18n="skillRName">终结技</span>
@@ -820,8 +826,8 @@
     <div id="modal-about" class="modal-card floating-card hidden" role="dialog" aria-modal="true" aria-label="关于与管线信息">
       <div class="modal-header">
         <div class="about-title-block">
-          <span class="modal-title">祀 · Jsspsi Studio</span>
-          <span id="about-subtitle" class="about-subtitle" data-i18n="aboutSubtitle">chr_0036_jsspsi 本地离线 3D 展示台</span>
+          <span id="about-modal-title" class="modal-title">Endfield Studio</span>
+          <span id="about-subtitle" class="about-subtitle" data-i18n="aboutSubtitle">Endfield 本地离线 3D 展示台</span>
         </div>
         <button class="icon-close-btn" type="button" data-close-modal aria-label="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
@@ -839,17 +845,17 @@
           </div>
           <div class="pstat-card">
             <span class="pstat-label" data-i18n="statMotions">原生动画</span>
-            <strong id="about-motions" class="pstat-value">488</strong>
+            <strong id="about-motions" class="pstat-value">—</strong>
           </div>
           <div class="pstat-card">
             <span class="pstat-label" data-i18n="statMorphs">原生表情</span>
-            <strong id="about-morphs" class="pstat-value">103</strong>
+            <strong id="about-morphs" class="pstat-value">—</strong>
           </div>
         </div>
         <div class="about-meta-box">
           <div class="about-meta-row">
             <span class="about-meta-key" data-i18n="metaAsset">角色资产</span>
-            <span id="about-asset-name" class="about-meta-val mono">chr_0036_jsspsi_uimodel.glb (Game Native)</span>
+            <span id="about-asset-name" class="about-meta-val mono">—</span>
           </div>
           <div class="about-meta-row">
             <span class="about-meta-key" data-i18n="metaMaps">原生贴图通道</span>
@@ -864,6 +870,6 @@
     </div>
   </div>
 
-  <script type="module" src="/app.js?v=54"></script>
+  <script type="module" src="/app.js?v=58"></script>
 </body>
 </html>

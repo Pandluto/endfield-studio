@@ -276,10 +276,15 @@ function sampleAnimVec(tGrid, vals, t, isQuat = false) {
 export class EndfieldVfxEngine {
   constructor(parentGroup, baseUrl = '/textures/vfx_jsspsi') {
     this.parentGroup = parentGroup;
-    this.baseUrl = baseUrl;
+    this.baseUrl = String(baseUrl || '/textures/vfx_jsspsi').replace(/\/+$/, '');
     this.pack = null;
     this.ready = false;
     this.loadingPromise = null;
+    this._loadSeq = 0;
+    this.loadedAssets = 0;
+    this.totalAssets = 0;
+    this.lastError = null;
+    this.onProgress = null;
     this.textures = new Map();
     this.geometries = new Map();
     this.activeInstances = [];
@@ -302,9 +307,32 @@ export class EndfieldVfxEngine {
     this.geometries.set('__horiz__', hPlane);
   }
 
+  getProgress() {
+    return {
+      ready: this.ready,
+      loading: Boolean(this.loadingPromise && !this.ready),
+      baseUrl: this.baseUrl,
+      loaded: this.loadedAssets,
+      total: this.totalAssets,
+      error: this.lastError ? String(this.lastError.message || this.lastError) : null,
+    };
+  }
+
+  _emitProgress() {
+    if (typeof this.onProgress === 'function') {
+      try {
+        this.onProgress(this.getProgress());
+      } catch (_) {
+        // ignore observer errors
+      }
+    }
+  }
+
   async setBaseUrl(nextBaseUrl) {
     const clean = String(nextBaseUrl || '/textures/vfx_jsspsi').replace(/\/+$/, '');
     if (clean === this.baseUrl && this.ready) return this.pack;
+    if (clean === this.baseUrl && this.loadingPromise) return this.loadingPromise;
+    this._loadSeq++;
     this.clear();
     for (const tex of this.textures.values()) tex.dispose?.();
     this.textures.clear();
@@ -318,20 +346,35 @@ export class EndfieldVfxEngine {
     this.pack = null;
     this.ready = false;
     this.loadingPromise = null;
+    this.loadedAssets = 0;
+    this.totalAssets = 0;
+    this.lastError = null;
+    this._emitProgress();
     return this.load();
   }
 
   async load() {
+    if (this.ready && this.pack) return this.pack;
     if (this.loadingPromise) return this.loadingPromise;
+    const mySeq = this._loadSeq;
+    const baseUrl = this.baseUrl;
+    this.lastError = null;
+    this.loadedAssets = 0;
+    this.totalAssets = 0;
+    this._emitProgress();
+
     this.loadingPromise = (async () => {
       try {
-        const res = await fetch(`${this.baseUrl}/pack.json?v=54`);
+        const res = await fetch(`${baseUrl}/pack.json?v=58`);
+        if (mySeq !== this._loadSeq) return null;
         if (!res.ok) throw new Error(`VFX pack HTTP ${res.status}`);
-        this.pack = await res.json();
+        const pack = await res.json();
+        if (mySeq !== this._loadSeq) return null;
+        this.pack = pack;
 
         const texFiles = new Map();
         const meshFiles = new Set();
-        for (const prefab of Object.values(this.pack.prefabs || {})) {
+        for (const prefab of Object.values(pack.prefabs || {})) {
           for (const em of prefab.emitters || []) {
             if (em.mesh) meshFiles.add(em.mesh);
             const tex = em.mat?.tex || {};
@@ -343,13 +386,19 @@ export class EndfieldVfxEngine {
           }
         }
 
-        const tm = this.pack?.texMeta || {};
+        const tm = pack?.texMeta || {};
         const toWrap = (w) => (w === 1 ? THREE.ClampToEdgeWrapping : (w === 2 ? THREE.MirroredRepeatWrapping : THREE.RepeatWrapping));
         const loader = new THREE.TextureLoader();
-        await Promise.all([
-          ...Array.from(texFiles.entries()).map(async ([fn, isSrgb]) => {
+
+        const tasks = [
+          ...Array.from(texFiles.entries()).map(([fn, isSrgb]) => async () => {
+            if (mySeq !== this._loadSeq) return;
             try {
-              const tex = await loader.loadAsync(`${this.baseUrl}/tex/${fn}`);
+              const tex = await loader.loadAsync(`${baseUrl}/tex/${fn}?v=58`);
+              if (mySeq !== this._loadSeq) {
+                tex.dispose?.();
+                return;
+              }
               const wrap = tm[fn]?.wrap || [0, 0];
               tex.flipY = false;
               tex.wrapS = toWrap(wrap[0]);
@@ -361,11 +410,13 @@ export class EndfieldVfxEngine {
               // ignore individual missing tex
             }
           }),
-          ...Array.from(meshFiles).map(async (fn) => {
+          ...Array.from(meshFiles).map((fn) => async () => {
+            if (mySeq !== this._loadSeq) return;
             try {
-              const mr = await fetch(`${this.baseUrl}/meshes/${fn}`);
-              if (!mr.ok) return;
+              const mr = await fetch(`${baseUrl}/meshes/${fn}?v=58`);
+              if (mySeq !== this._loadSeq || !mr.ok) return;
               const md = await mr.json();
+              if (mySeq !== this._loadSeq) return;
               const geo = new THREE.BufferGeometry();
               geo.setAttribute('position', new THREE.Float32BufferAttribute(md.p, 3));
               geo.setAttribute('uv', new THREE.Float32BufferAttribute(md.u, 2));
@@ -381,12 +432,40 @@ export class EndfieldVfxEngine {
               // ignore individual missing mesh
             }
           }),
-        ]);
+        ];
 
+        this.totalAssets = tasks.length;
+        this.loadedAssets = 0;
+        this._emitProgress();
+
+        // Bounded concurrency avoids choking HTTP/1.1 with 250+ simultaneous requests
+        let cursor = 0;
+        const workerCount = Math.min(12, Math.max(1, tasks.length));
+        await Promise.all(
+          Array.from({ length: workerCount }, async () => {
+            while (cursor < tasks.length && mySeq === this._loadSeq) {
+              const idx = cursor++;
+              await tasks[idx]();
+              if (mySeq !== this._loadSeq) return;
+              this.loadedAssets++;
+              if (this.loadedAssets === this.totalAssets || this.loadedAssets % 12 === 0) {
+                this._emitProgress();
+              }
+            }
+          })
+        );
+
+        if (mySeq !== this._loadSeq) return null;
         this.ready = true;
+        this._emitProgress();
         return this.pack;
       } catch (err) {
-        console.warn('EndfieldVfxEngine load error:', err);
+        if (mySeq === this._loadSeq) {
+          console.warn('EndfieldVfxEngine load error:', err);
+          this.lastError = err;
+          this.loadingPromise = null;
+          this._emitProgress();
+        }
         return null;
       }
     })();

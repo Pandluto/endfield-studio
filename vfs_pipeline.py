@@ -69,16 +69,11 @@ BODYTYPE_FALLBACK = {
     "chr_0029_pograni": "male",
     "chr_0016_laevat": "lady",
     "chr_0009_azrila": "lady",
-    "chr_0012_avywen": "lady",
     "chr_0014_aurora": "lady",
-    "chr_0021_whiten": "lady",
-    "chr_0027_tangtang": "lady",
     "chr_0030_zhuangfy": "lady",
     "chr_0031_mifu": "lady",
-    "chr_0032_lizhiyan": "lady",
-    "chr_0034_typhoea": "lady",
-    "chr_0035_liino": "lady",
-    "chr_0037_minghe": "lady",
+    "chr_0034_typhoea": "loli",
+    "chr_0037_minghe": "tallmale",
 }
 FALLBACK_NAMES = {
     "chr_0002_endminm": ("管理员（男）", "Endministrator (M)", "Physical", "Sword", 6, 2),
@@ -244,11 +239,11 @@ def _decode_table_names(
 
 
 def _classify_anim_section(clip_name: str) -> tuple[str, str]:
-    """Map native Endfield .anim stem into Warfarin's drawer taxonomy."""
+    """Map native Endfield .anim/.fbx stem into Warfarin's drawer taxonomy."""
     low = clip_name.lower()
-    if low.startswith(("dlgtl_", "facialmorph_", "a_facialmorph_")) or "_dlg_" in low or low.startswith("a_actor_") and "_dialog_" in low:
+    if low.startswith(("dlgtl_", "facialmorph_", "a_facialmorph_")) or "_dlg_" in low or "_dialog_" in low:
         return "dialog", "cutscene"
-    if any(k in low for k in ("_ui_", "overview", "gacha", "uiteam", "standby", "showcase", "upgrade", "potential", "ability")):
+    if any(k in low for k in ("_ui_", "overview", "gacha", "uiteam", "standby", "showcase", "upgrade", "potential", "ability", "relax_sp")):
         group = "menu"
         if "overview" in low:
             sub = "overview"
@@ -267,10 +262,10 @@ def _classify_anim_section(clip_name: str) -> tuple[str, str]:
         return group, sub
     if any(k in low for k in ("battle", "attack", "skill", "combo", "ult", "dodge", "dash", "hit", "stun", "dead", "defeat", "launch", "draw")):
         return "battle", "combat"
+    if any(k in low for k in ("_interact_", "pose", "interact", "gift", "call", "touch", "pick", "shock", "cheer", "wave", "montage", "show", "playcard")):
+        return "poses", "pose"
     if any(k in low for k in ("idle", "relax", "walk", "run", "sprint", "jump", "sit", "turn", "land", "climb", "swim", "move")):
         return "movement", "locomotion"
-    if any(k in low for k in ("pose", "interact", "gift", "call", "touch", "pick", "shock", "cheer", "wave", "montage", "show")):
-        return "poses", "pose"
     if any(k in low for k in ("working", "damaged", "produce")):
         return "states", "facility"
     return "poses", "general"
@@ -280,6 +275,47 @@ def _humanize_slug(raw_id: str) -> str:
     s = re.sub(r"^(chr_\d+_|eny_\d+_|wpn_[a-z]+_|att_widget_|p_npc_|p_fxbat_|p_item_|p_prop_|p_fac_|int_fac_|weapon_|npc_obj_)", "", raw_id)
     s = re.sub(r"(_uimodel|_postmodel|_variant|_static|\+1_\d+_\d+)$", "", s)
     return s.replace("_", " ").strip().title() or raw_id
+
+
+def _load_combat_and_3c_lookup() -> tuple[list[dict], dict[str, list[dict]]]:
+    """Load local 3C locomotion clips and per-operator exported combat motion catalogs."""
+    clips_3c: list[dict] = []
+    c3_path = STUDIO_DIR / "assets" / "motions_3c" / "catalog_3c.json"
+    if c3_path.is_file():
+        try:
+            for row in json.loads(c3_path.read_text(encoding="utf-8")):
+                clips_3c.append({
+                    "motionId": row["id"],
+                    "name": row.get("name", row["id"]),
+                    "action": row.get("title", row["id"]),
+                    "duration": float(row.get("duration") or 0.0),
+                    "category": row.get("category", "movement"),
+                })
+        except Exception:
+            pass
+
+    combat_by_cid: dict[str, list[dict]] = {}
+    combat_root = STUDIO_DIR / "assets" / "combat"
+    if combat_root.is_dir():
+        for op_dir in sorted(combat_root.iterdir()):
+            cat_p = op_dir / "motions" / "catalog.json"
+            if not cat_p.is_file():
+                continue
+            try:
+                rows = json.loads(cat_p.read_text(encoding="utf-8"))
+                combat_by_cid[op_dir.name] = [
+                    {
+                        "motionId": row["id"],
+                        "name": row.get("name", row["id"]),
+                        "action": row.get("title", row["id"]),
+                        "duration": float(row.get("duration") or 0.0),
+                        "category": row.get("category", "battle"),
+                    }
+                    for row in rows
+                ]
+            except Exception:
+                pass
+    return clips_3c, combat_by_cid
 
 
 SI_MOTIONS_CATALOG_PATH = Path(r"D:\Mywork\si-blender\si-studio\assets\motions\catalog.json")
@@ -378,6 +414,7 @@ def _scan_full_catalog(game: Game, manifest, rec) -> dict:
             pos = i + 4
 
     bundled_motions, bundled_rows = _load_bundled_motion_lookup()
+    clips_3c, combat_by_cid = _load_combat_and_3c_lookup()
 
     env_npc_ids: list[str] = []
     if "data/tablecfg/gameplayandenvironmentalnpc.bytes" in rec:
@@ -394,6 +431,7 @@ def _scan_full_catalog(game: Game, manifest, rec) -> dict:
     tracks: dict[str, tuple[str, int]] = {}
     portraits: dict[str, tuple[str, int]] = {}
     anims_by_slug: dict[str, list[str]] = {}
+    actor_bt_by_slug: dict[str, str] = {}
     potential_by_slug: dict[str, list[str]] = {}
     props_by_slug: dict[str, list[str]] = {}
     weapons_by_slug: dict[str, list[str]] = {}
@@ -411,18 +449,23 @@ def _scan_full_catalog(game: Game, manifest, rec) -> dict:
         bid = int(asset.bundle)
         stem = Path(p).stem
 
-        if p.endswith(".anim"):
+        if "/arts/entity/actor/" in p:
             parts = p.split("/")
-            # e.g. assets/beyond/arts/entity/actor/girl/jsspsi/animations/...
-            if "/arts/entity/actor/" in p and len(parts) >= 8:
+            if len(parts) >= 7 and parts[6] != "common":
+                actor_bt_by_slug.setdefault(parts[6], parts[5])
+            if len(parts) >= 8 and "/animations/" in p and (p.endswith(".anim") or p.endswith(".fbx") or ".fbx##" in p):
                 slug = parts[6]
                 anims_by_slug.setdefault(slug, []).append(asset.path)
-            elif "/arts/entity/monster/" in p and len(parts) >= 7:
+                continue
+
+        if p.endswith(".anim") or (("/animations/" in p) and (p.endswith(".fbx") or ".fbx##" in p)):
+            parts = p.split("/")
+            if "/arts/entity/monster/" in p and len(parts) >= 7:
                 slug = parts[6] if parts[5] == "animations" else parts[5]
                 anims_by_slug.setdefault(f"eny:{slug}", []).append(asset.path)
             elif "npc_chr_" in stem:
                 for tok in stem.split("_"):
-                    if tok in ("jsspsi", "pelica", "laevat", "yvonne", "ardelia", "lastrite", "chen", "endminf", "endminm"):
+                    if tok in ("jsspsi", "pelica", "laevat", "yvonne", "ardelia", "lastrite", "chen", "endminf", "endminm", "tangtang"):
                         anims_by_slug.setdefault(tok, []).append(asset.path)
                         break
             continue
@@ -489,7 +532,7 @@ def _scan_full_catalog(game: Game, manifest, rec) -> dict:
     shown: dict[str, list[str]] = {c["id"]: [] for c in CATEGORY_META}
     models: dict[str, dict] = {}
 
-    def build_anim_tree(slug: str, raw_clips: list[str], kind: str, body_type: str = "girl") -> dict:
+    def build_anim_tree(slug: str, raw_clips: list[str], kind: str, body_type: str = "girl", cid: str = "") -> dict:
         buckets: dict[str, list[dict]] = {
             "menu": [],
             "movement": [],
@@ -501,13 +544,17 @@ def _scan_full_catalog(game: Game, manifest, rec) -> dict:
         }
         all_items: list[dict] = []
         seen_names: set[str] = set()
+        combat_rows = combat_by_cid.get(cid, []) if cid else []
+        combat_by_name = {r["name"].lower(): r for r in combat_rows}
 
-        def push_clip(cname: str, apath: str, playable: dict | None) -> None:
+        def push_clip(cname: str, apath: str, playable: dict | None, force_group: str | None = None) -> None:
             low = cname.lower()
             if low in seen_names:
                 return
             seen_names.add(low)
             grp, sub = _classify_anim_section(cname)
+            if force_group:
+                grp = force_group
             item = {
                 "name": cname,
                 "group": grp,
@@ -526,8 +573,14 @@ def _scan_full_catalog(game: Game, manifest, rec) -> dict:
             all_items.append(item)
 
         if kind == "operator":
+            cat_map = {"featured_menu": "menu", "combat": "battle", "battle": "battle", "movement": "movement", "interact": "poses", "dialog": "dialog"}
+            for rec_c in combat_rows:
+                push_clip(rec_c["name"], f"combat://{cid}/motions/{rec_c['motionId']}", rec_c, force_group=cat_map.get(rec_c.get("category", ""), None))
+            for rec_3c in clips_3c:
+                push_clip(rec_3c["name"], f"bundled://motions_3c/{rec_3c['motionId']}", rec_3c, force_group=cat_map.get(rec_3c.get("category", ""), None))
+
             bt_prefix = f"a_actor_{body_type.lower()}_"
-            # Priority 1: character-specific & bodyType-matched playable clips from si-studio catalog
+            # Priority 1: character-specific & bodyType-matched playable clips from si-studio catalog (NEVER si_* for non-jsspsi)
             for rec_m in bundled_rows:
                 mname = rec_m["name"]
                 mlow = mname.lower()
@@ -537,8 +590,13 @@ def _scan_full_catalog(game: Game, manifest, rec) -> dict:
                     push_clip(mname, f"bundled://motions/{rec_m['motionId']}", rec_m)
 
         for apath in sorted(raw_clips):
-            cname = Path(apath).stem
-            push_clip(cname, apath, bundled_motions.get(cname.lower()))
+            cname = apath.split("##", 1)[1] if "##" in apath else Path(apath).stem
+            bm = combat_by_name.get(cname.lower())
+            if bm is None:
+                cand = bundled_motions.get(cname.lower())
+                if cand and (cand.get("library") != "si" or slug == "jsspsi"):
+                    bm = cand
+            push_clip(cname, apath, bm)
 
         return {
             "totalCount": len(all_items),
@@ -577,7 +635,7 @@ def _scan_full_catalog(game: Game, manifest, rec) -> dict:
 
         elem_zh = ELEMENT_ZH.get(element, element)
         wpn_zh = WEAPON_ZH.get(weapon, weapon)
-        body_type = BODYTYPE_FALLBACK.get(cid, "girl")
+        body_type = actor_bt_by_slug.get(slug) or BODYTYPE_FALLBACK.get(cid, "girl")
         def_wpn_id = char_wpn.get(cid, "")
         linked_weapons = []
         if def_wpn_id:
@@ -607,7 +665,7 @@ def _scan_full_catalog(game: Game, manifest, rec) -> dict:
             }
             for pstem in sorted(set(props_by_slug.get(slug, [])))
         ]
-        anim_tree = build_anim_tree(slug, anims_by_slug.get(slug, []), "operator", body_type=body_type)
+        anim_tree = build_anim_tree(slug, anims_by_slug.get(slug, []), "operator", body_type=body_type, cid=cid)
         pot_paths = sorted(set(potential_by_slug.get(slug, [])))
         unmasked_key = f"{cid}unmasked"
         unmasked_prefab = post_npcs.get(unmasked_key, ("", -1))[0]

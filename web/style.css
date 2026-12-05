@@ -1120,6 +1120,42 @@ body.dark .motion-item.active .motion-item-icon {
   display: block;
 }
 
+.motion-item.is-loading {
+  opacity: 0.72;
+}
+
+.motion-item.is-loading .motion-item-icon {
+  animation: vfxPulse 1s ease-in-out infinite;
+}
+
+.motion-operator-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.motion-operator-bar.hidden {
+  display: none !important;
+}
+
+.motion-operator-bar strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.motion-operator-id {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
 .motion-item-progress-fill {
   height: 100%;
   width: 0%;
@@ -2770,4 +2806,46 @@ body.dark .skill-badge {
 
 .brawl-cancel-hint.hidden {
   display: none !important;
+}
+
+.vfx-loading-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.4);
+  color: #0284c7;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+body.dark .vfx-loading-pill {
+  color: #7dd3fc;
+}
+
+.vfx-loading-pill.is-error {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.45);
+  color: #dc2626;
+}
+
+.vfx-loading-pill.hidden {
+  display: none !important;
+}
+
+.vfx-loading-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: vfxPulse 1s ease-in-out infinite;
+}
+
+@keyframes vfxPulse {
+  0%, 100% { opacity: 0.35; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.1); }
 }

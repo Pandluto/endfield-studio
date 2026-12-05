@@ -3,8 +3,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MagicaClothSolver } from './magicacloth.js';
-import { TopDown3CController, dampScalar } from './controller_3c.js?v=54';
-import { EndfieldVfxEngine } from './endfield_vfx.js?v=54';
+import { TopDown3CController, dampScalar } from './controller_3c.js?v=58';
+import { EndfieldVfxEngine } from './endfield_vfx.js?v=58';
 import {
   WarfarinShadowRig,
   WarfarinSceneDepthRig,
@@ -961,8 +961,8 @@ export class JsspsiStudioRenderer {
 
     this._boundWindowKeyDown = (e) => {
       if (!this.mapWalk.enabled) return;
-      if (e.key === 'Shift') this.mapWalk.sprintKeyHeld = true;
-      const k = e.key;
+      if (e.key === 'Shift' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.mapWalk.sprintKeyHeld = true;
+      const k = (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') ? e.code : e.key;
       if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'ArrowLeft' || k === 'ArrowRight') {
         e.preventDefault();
         if (k === 'ArrowUp') this.mapWalk.arrowKeys.up = true;
@@ -972,8 +972,8 @@ export class JsspsiStudioRenderer {
       }
     };
     this._boundWindowKeyUp = (e) => {
-      if (e.key === 'Shift') this.mapWalk.sprintKeyHeld = false;
-      const k = e.key;
+      if (e.key === 'Shift' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.mapWalk.sprintKeyHeld = false;
+      const k = (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') ? e.code : e.key;
       if (k === 'ArrowUp') this.mapWalk.arrowKeys.up = false;
       if (k === 'ArrowDown') this.mapWalk.arrowKeys.down = false;
       if (k === 'ArrowLeft') this.mapWalk.arrowKeys.left = false;
@@ -1782,15 +1782,21 @@ export class JsspsiStudioRenderer {
 
   _clearCharacterModel() {
     this.shadowRig?.clear();
+    this.clearWeaponModels?.();
+    if (this.weaponFloatPivot?.parent) this.weaponFloatPivot.parent.remove(this.weaponFloatPivot);
+    if (this.weaponOrbitPivot?.parent) this.weaponOrbitPivot.parent.remove(this.weaponOrbitPivot);
     this.packedMotion = null;
     this.packedExpression = null;
     this.currentTime = 0;
     this.duration = 0;
     this.clothSolver = null;
     if (this.mapWalk) {
+      this.resetMapWalkCombat?.();
       this.mapWalk.walkMotion = null;
       this.mapWalk.runMotion = null;
+      this.mapWalk.sprintMotion = null;
       this.mapWalk.idleMotion = null;
+      this.mapWalk.skillClips = {};
       this.mapWalk.snapSlots = [];
       this.mapWalk.moving = false;
       this.mapWalk.waypoints = [];
@@ -1995,8 +2001,8 @@ export class JsspsiStudioRenderer {
     const px = this.modelRoot?.position.x || 0;
     const pz = this.modelRoot?.position.z || 0;
     const isFixedMap = presetId === 'moba' && this.mapWalk.enabled && !this.mapWalk.followCamera;
-    const cx = isFixedMap ? 0 : (px + this.bounds.center.x);
-    const cz = isFixedMap ? 0 : (pz + this.bounds.center.z);
+    const cx = isFixedMap ? 0 : (presetId === 'moba' ? px : (px + this.bounds.center.x));
+    const cz = isFixedMap ? 0 : (presetId === 'moba' ? pz : (pz + this.bounds.center.z));
 
     const presetMeta = CAMERA_PRESETS.find((p) => p.id === presetId) || CAMERA_PRESETS[0];
     const fov = presetMeta.fov;
@@ -2971,6 +2977,25 @@ export class JsspsiStudioRenderer {
         this.mapWalk.idleMotion = this.packedMotion;
         this.mapWalk.snapSlots = this._buildCrossfadeSlots(this.mapWalk.idleMotion, this.mapWalk.walkMotion, this.mapWalk.runMotion);
       }
+      if (resetPosition && this.modelRoot) {
+        this.modelRoot.position.set(0, 0, 0);
+        this.modelRoot.rotation.y = 0;
+        this.mapWalk.yaw = 0;
+        this.mapWalk.targetPos.set(0, 0, 0);
+      }
+      if (this.controller3c) {
+        this.controller3c.vx = 0;
+        this.controller3c.vz = 0;
+        this.controller3c.camLeadX = 0;
+        this.controller3c.camLeadZ = 0;
+      }
+      this._restoreAllBonesToRest();
+      if (this.mapWalk.idleMotion) {
+        this._evaluatePacked(this.mapWalk.idleMotion, 0);
+      }
+      if (this.modelRoot) this.modelRoot.updateMatrixWorld(true);
+      this._computeWorldBounds();
+      this.clothSolver?.reset(this.modelRoot);
       if (this.controls) {
         this.controls.minDistance = 4.2;
         this.controls.maxDistance = 22.0;
@@ -2988,10 +3013,11 @@ export class JsspsiStudioRenderer {
       if (this.mapArenaGroup) this.mapArenaGroup.visible = true;
       this._updateFloorPlacement();
       this._attachWeaponToRig();
-      this._ensureAyaoCompanion();
+      const isJsspsiKit = !this.combatProfile || this.combatProfile.id === 'chr_0036_jsspsi' || Boolean(this.combatProfile.summons);
+      if (isJsspsiKit) this._ensureAyaoCompanion();
       this._updateLighting();
       if (!this.playing) this.setPlaying(true);
-      this.setCameraPreset('moba', { instant });
+      this.setCameraPreset('moba', { instant: true });
     } else {
       this.mapWalk.moving = false;
       this.mapWalk.waypoints = [];
@@ -3184,6 +3210,14 @@ export class JsspsiStudioRenderer {
     this._restoreAllBonesToRest();
     if (this.packedMotion) {
       this._evaluatePacked(this.packedMotion, timeSec);
+      // Keep Showcase clips centered in XZ so dash/skill animations (e.g. tt_q) stay framed on stage
+      const bip = this.bonesByName.get('Bip001');
+      const rest = bip ? this.boneRestPoses.get(bip) : null;
+      if (bip && rest) {
+        bip.position.x = rest.pos.x + THREE.MathUtils.clamp(bip.position.x - rest.pos.x, -0.35, 0.35);
+        bip.position.z = rest.pos.z + THREE.MathUtils.clamp(bip.position.z - rest.pos.z, -0.35, 0.35);
+        if (bip.position.y < 0.35) bip.position.y = 0.35;
+      }
     }
     if (this.packedExpression) {
       this._evaluatePacked(this.packedExpression, 0);
@@ -3543,12 +3577,21 @@ export class JsspsiStudioRenderer {
     this.combatVfxGroup.renderOrder = 22;
     this.scene.add(this.combatVfxGroup);
 
-    this.endfieldVfx = new EndfieldVfxEngine(this.combatVfxGroup, '/textures/vfx_jsspsi');
-    this.endfieldVfx.load().then((pack) => {
-      if (pack?.engine?.controller) {
-        this.controller3c?.configureEngine?.(pack.engine.controller);
-      }
-    });
+    const initVfxBase = this.modelConfig?.vfxBaseUrl
+      || (this.modelConfig?.id && this.modelConfig.id !== 'chr_0036_jsspsi'
+        ? `/combat/${encodeURIComponent(this.modelConfig.id)}/vfx`
+        : '/textures/vfx_jsspsi');
+    this.endfieldVfx = new EndfieldVfxEngine(this.combatVfxGroup, initVfxBase);
+    this.endfieldVfx.onProgress = (info) => {
+      this.callbacks?.onVfxProgress?.(info);
+    };
+    if (!this.modelConfig?.id || this.modelConfig.id === 'chr_0036_jsspsi') {
+      this.endfieldVfx.load().then((pack) => {
+        if (pack?.engine?.controller) {
+          this.controller3c?.configureEngine?.(pack.engine.controller);
+        }
+      });
+    }
 
     this._boundCombatPointerMove = (e) => {
       if (!this.mapWalk.enabled) return;
@@ -3808,7 +3851,12 @@ export class JsspsiStudioRenderer {
     }
   }
 
-  async setCombatProfile(profile = null) {
+  getVfxStatus() {
+    if (!this.endfieldVfx) return { ready: false, loading: false, baseUrl: '', loaded: 0, total: 0, error: null };
+    return this.endfieldVfx.getProgress();
+  }
+
+  async setCombatProfile(profile = null, { waitForVfx = false } = {}) {
     this.combatProfile = profile || null;
     if (profile && profile.weaponMode === 'hand') {
       const mCfg = profile.weapons?.main || {};
@@ -3846,13 +3894,26 @@ export class JsspsiStudioRenderer {
       this._despawnAyaoCompanion();
     }
     const wantVfxUrl = profile?.vfxBaseUrl || '/textures/vfx_jsspsi';
-    if (this.endfieldVfx && this.endfieldVfx.baseUrl !== wantVfxUrl) {
-      const pack = await this.endfieldVfx.setBaseUrl(wantVfxUrl);
-      if (pack?.engine?.controller) {
-        this.controller3c?.configureEngine?.(pack.engine.controller);
+    let vfxPromise = null;
+    if (this.endfieldVfx) {
+      const needSwitch = this.endfieldVfx.baseUrl !== wantVfxUrl;
+      const needStart = !this.endfieldVfx.ready && !this.endfieldVfx.loadingPromise;
+      if (needSwitch || needStart) {
+        vfxPromise = (needSwitch ? this.endfieldVfx.setBaseUrl(wantVfxUrl) : this.endfieldVfx.load()).then((pack) => {
+          if (pack?.engine?.controller) {
+            this.controller3c?.configureEngine?.(pack.engine.controller);
+          }
+          return pack;
+        });
+      } else if (this.endfieldVfx.loadingPromise) {
+        vfxPromise = this.endfieldVfx.loadingPromise;
       }
     }
     this._attachWeaponToRig();
+    if (waitForVfx && vfxPromise) {
+      return await vfxPromise;
+    }
+    return this.endfieldVfx?.pack || null;
   }
 
   clearWeaponModels() {
@@ -3948,7 +4009,8 @@ export class JsspsiStudioRenderer {
         this.summonAssets.phantom = prepGltf(phantomGltf);
         this.summonAssets.inklong = prepGltf(inklongGltf);
         this.summonAssets.ayao = prepGltf(ayaoGltf);
-        if (this.mapWalk.enabled && this.summonAssets.ayao) {
+        const isJsspsiKit = !this.combatProfile || this.combatProfile.id === 'chr_0036_jsspsi' || Boolean(this.combatProfile.summons);
+        if (this.mapWalk.enabled && this.summonAssets.ayao && isJsspsiKit) {
           this._ensureAyaoCompanion();
         }
         return Boolean(this.summonAssets.phantom || this.summonAssets.inklong || this.summonAssets.ayao);
@@ -4619,6 +4681,8 @@ export class JsspsiStudioRenderer {
   }
 
   _ensureAyaoCompanion() {
+    const isJsspsiKit = !this.combatProfile || this.combatProfile.id === 'chr_0036_jsspsi' || Boolean(this.combatProfile.summons);
+    if (!isJsspsiKit) return;
     const asset = this.summonAssets.ayao;
     if (!this.mapWalk.enabled || !asset?.scene || !this.combatVfxGroup || !this.modelRoot) return;
     if (this.ayaoCompanion) return;
@@ -5256,7 +5320,8 @@ export class JsspsiStudioRenderer {
     stepRibbon(this._brushTrail, trailActive, this.brushMount, [0, 0, 0.12], [0, 0, 0.32], 0.32, 0x0f172a, sCore, 0.88);
   }
 
-  setSkillClips(skillEntries) {
+  setSkillClips(skillEntries, { replace = false } = {}) {
+    if (replace) this.mapWalk.skillClips = {};
     if (!skillEntries || typeof skillEntries !== 'object') return;
     for (const [clipId, entry] of Object.entries(skillEntries)) {
       if (!entry || !entry.meta || !entry.buf) continue;
@@ -5659,7 +5724,10 @@ export class JsspsiStudioRenderer {
     const spec = this._getSkillSpec(skillId);
     if (!spec || !this.modelRoot) return false;
     const clip = mw.skillClips[spec.clipId] || null;
-    if (!clip) return false;
+    if (!clip) {
+      this.callbacks?.onSkillClipMissing?.(skillId, spec.clipId);
+      return false;
+    }
 
     mw.yaw = yaw;
     this.modelRoot.rotation.y = yaw;
@@ -5831,6 +5899,8 @@ export class JsspsiStudioRenderer {
         getDragonBone: (name) => this.wSummon?.bonesByName?.get(name) || this.rSummon?.bonesByName?.get(name) || null,
         getRootPos: () => ({ x: this.modelRoot?.position.x ?? cx, z: this.modelRoot?.position.z ?? cz }),
       });
+    } else if (efSkillKey && this.endfieldVfx && !this.endfieldVfx.ready) {
+      this.callbacks?.onVfxPending?.(this.getVfxStatus());
     }
     if (!this.playing) this.setPlaying(true);
     this._notifyMapWalkHudNow();
@@ -6598,8 +6668,8 @@ export class JsspsiStudioRenderer {
       if (mw.followCamera && !this.camTween && this.controls && this.perspCamera) {
         this.controller3c.camLeadX = dampScalar(this.controller3c.camLeadX, this.controller3c.vx * 0.055, 10.0, dtSec);
         this.controller3c.camLeadZ = dampScalar(this.controller3c.camLeadZ, this.controller3c.vz * 0.055, 10.0, dtSec);
-        const lockX = this.modelRoot.position.x + this.bounds.center.x + this.controller3c.camLeadX;
-        const lockZ = this.modelRoot.position.z + this.bounds.center.z + this.controller3c.camLeadZ;
+        const lockX = this.modelRoot.position.x + this.controller3c.camLeadX;
+        const lockZ = this.modelRoot.position.z + this.controller3c.camLeadZ;
         const newTargetX = dampScalar(this.controls.target.x, lockX, 18.0, dtSec);
         const newTargetZ = dampScalar(this.controls.target.z, lockZ, 18.0, dtSec);
         const dxFollow = newTargetX - this.controls.target.x;

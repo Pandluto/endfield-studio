@@ -1,12 +1,12 @@
-import { JsspsiStudioRenderer, CAMERA_PRESETS, EXPRESSION_PRESETS } from './renderer.js?v=54';
+import { JsspsiStudioRenderer, CAMERA_PRESETS, EXPRESSION_PRESETS } from './renderer.js?v=58';
 
 /* ==========================================================================
    i18n Dictionary (简体中文 default / English toggleable live)
    ========================================================================== */
 const I18N = {
   zh: {
-    brandTitle: '祀 · Jsspsi Studio',
-    homeTooltip: '祀 · Jsspsi Studio（重置视角）',
+    brandTitle: 'Endfield Studio',
+    homeTooltip: 'Endfield Studio（重置视角）',
     hideUiTooltip: '隐藏界面 (H)',
     showUiTooltip: '显示界面 (H)',
     screenshotTooltip: '快速截图 (T)',
@@ -151,7 +151,7 @@ const I18N = {
     walkExit: '退出 (M)',
     scMapWalk: '3D 俯视角战斗漫步',
     skillAutoName: '普攻',
-    skillQName: '断锋',
+    skillQName: '战技',
     skillWName: '连携',
     skillEName: '突进',
     skillRName: '终结技',
@@ -181,7 +181,7 @@ const I18N = {
     scClose: '关闭面板 / 弹窗',
 
     aboutTitle: '关于 / 管线信息',
-    aboutSubtitle: 'chr_0036_jsspsi 本地离线 3D 展示台',
+    aboutSubtitle: 'Endfield 本地离线 3D 展示台',
     statVertices: '顶点数',
     statTriangles: '三角面',
     statMotions: '原生动画',
@@ -194,7 +194,7 @@ const I18N = {
 
     // Loading & Toasts
     loadingInit: '正在初始化渲染器与模型资源...',
-    loadingModel: '正在载入原生模型 chr_0036_jsspsi_uimodel.glb...',
+    loadingModel: '正在载入原生模型...',
     loadingMotionsStage: '正在加载动作库...',
     toastViewReset: '视角已重置',
     toastSettingsReset: '已重置全部设置',
@@ -210,8 +210,8 @@ const I18N = {
   },
 
   en: {
-    brandTitle: 'Si · Jsspsi Studio',
-    homeTooltip: 'Si · Jsspsi Studio (Reset View)',
+    brandTitle: 'Endfield Studio',
+    homeTooltip: 'Endfield Studio (Reset View)',
     hideUiTooltip: 'Hide UI (H)',
     showUiTooltip: 'Show UI (H)',
     screenshotTooltip: 'Quick Screenshot (T)',
@@ -349,7 +349,7 @@ const I18N = {
     walkExit: 'Exit (M)',
     scMapWalk: 'Top-Down Combat Walk Mode',
     skillAutoName: 'Attack',
-    skillQName: 'Q Skill',
+    skillQName: 'Skill Q',
     skillWName: 'Combo',
     skillEName: 'Dash',
     skillRName: 'Ultimate',
@@ -377,7 +377,7 @@ const I18N = {
     scClose: 'Close Popovers & Modals',
 
     aboutTitle: 'About / Pipeline Info',
-    aboutSubtitle: 'chr_0036_jsspsi Local Offline 3D Showcase',
+    aboutSubtitle: 'Endfield Local Offline 3D Showcase',
     statVertices: 'Vertices',
     statTriangles: 'Triangles',
     statMotions: 'Native Motions',
@@ -389,7 +389,7 @@ const I18N = {
     metaPipelineDesc: 'Native Three.js Pipeline · HGRP/CharacterNPR · MagicaBoneCloth (12 Chains) · Bone Expressions',
 
     loadingInit: 'Initializing renderer and character assets...',
-    loadingModel: 'Loading native chr_0036_jsspsi_uimodel.glb...',
+    loadingModel: 'Loading native operator model...',
     loadingMotionsStage: 'Loading animation library...',
     toastViewReset: 'View reset',
     toastSettingsReset: 'All settings reset',
@@ -566,11 +566,14 @@ const state = {
 
   // Motions
   motions: [],
+  motionCategories: [],
+  activeMotionCategory: 'all',
   motionTab: 'featured', // 'featured' | 'all'
   motionSearch: '',
   collapsedGroups: new Set(),
   activeMotionId: null,
   motionLoadSeq: 0,
+  loadingMotionId: null,
 
   // Playback
   playing: true,
@@ -610,6 +613,8 @@ const dom = {
   gizmoCanvas: $('gizmo-canvas'),
   gizmoWrap: $('gizmo-wrap'),
   loadingOverlay: $('loading-overlay'),
+  loadingGlyph: $('loading-glyph'),
+  loadingTitle: $('loading-title'),
   loadingStatus: $('loading-status'),
   loadingBarFill: $('loading-bar-fill'),
   loadingError: $('loading-error'),
@@ -617,6 +622,7 @@ const dom = {
 
   // Top bar
   btnHome: $('btn-home'),
+  brandTooltip: $('brand-tooltip'),
   btnHideUi: $('btn-hide-ui'),
   btnRestoreUi: $('btn-restore-ui'),
   btnScreenshot: $('btn-screenshot'),
@@ -652,7 +658,9 @@ const dom = {
   drawerModels: $('drawer-models'),
   drawerExpressions: $('drawer-expressions'),
   motionCountBadge: $('motion-count-badge'),
+  motionOperatorBar: $('motion-operator-bar'),
   motionTabs: $('motion-tabs'),
+  motionCategoryPills: $('motion-category-pills'),
   motionSearch: $('motion-search'),
   motionSearchClear: $('motion-search-clear'),
   motionList: $('motion-list'),
@@ -696,6 +704,8 @@ const dom = {
   walkStaminaLabel: $('walk-stamina-label'),
   walkStaminaFill: $('walk-stamina-fill'),
   walkStaminaVal: $('walk-stamina-val'),
+  vfxLoadingPill: $('vfx-loading-pill'),
+  vfxLoadingText: $('vfx-loading-text'),
   walkSkillDock: $('walk-skill-dock'),
   brawlCancelHint: $('brawl-cancel-hint'),
   brawlCancelLabel: $('brawl-cancel-label'),
@@ -733,6 +743,7 @@ const dom = {
   modalBackdrop: $('modal-backdrop'),
   modalShortcuts: $('modal-shortcuts'),
   modalAbout: $('modal-about'),
+  aboutModalTitle: $('about-modal-title'),
   aboutVertices: $('about-vertices'),
   aboutTriangles: $('about-triangles'),
   aboutMotions: $('about-motions'),
@@ -847,12 +858,13 @@ function applyTranslations() {
   updateRenderModeDockLabel();
   renderCameraPresets();
   renderBackgroundSwatches();
+  renderMotionCategoryPills();
   renderMotionList();
   renderCatalogCategoryPills();
   renderModelList();
   renderResourceTree();
   renderExpressionPresets();
-  updateAboutModelMeta();
+  updateBrandForActiveModel();
 }
 
 /* ==========================================================================
@@ -1156,12 +1168,55 @@ function closeModals() {
   dom.modalAbout.classList.add('hidden');
 }
 
-const MAP_WALK_SKILL_CLIP_IDS = ['si_005', 'si_006', 'si_007', 'si_008', 'si_011', 'si_012', 'si_014', 'si_015', 'si_017', '3c_dash'];
+const JSSPSI_BUILTIN_SKILL_CLIP_IDS = ['si_005', 'si_006', 'si_007', 'si_008', 'si_011', 'si_012', 'si_014', 'si_015', 'si_017', '3c_dash'];
 const combatProfileCache = new Map();
 const skillClipPackCache = new Map();
+const retryingSkillClips = new Set();
 let activeCombatProfile = null;
 let loadedWeaponSignature = '';
 let summonsLoadedForRenderer = null;
+let activeSkillPackPromise = null;
+let lastVfxPendingToastMs = 0;
+
+function updateVfxLoadingUI(status = null) {
+  const pill = dom.vfxLoadingPill;
+  const txt = dom.vfxLoadingText;
+  if (!pill || !txt) return;
+  const st = status || studio?.getVfxStatus?.() || null;
+  if (!state.mapWalkMode || !st || st.ready) {
+    pill.classList.add('hidden');
+    pill.classList.remove('is-error');
+    return;
+  }
+  if (st.error) {
+    pill.classList.remove('hidden');
+    pill.classList.add('is-error');
+    txt.textContent = state.lang === 'zh' ? '特效加载异常 (重试中)' : 'VFX load error';
+    return;
+  }
+  pill.classList.remove('hidden');
+  pill.classList.remove('is-error');
+  if (st.total > 0) {
+    const pct = Math.min(99, Math.round((st.loaded / st.total) * 100));
+    txt.textContent = state.lang === 'zh'
+      ? `特效下载中 ${st.loaded}/${st.total} (${pct}%)`
+      : `VFX ${st.loaded}/${st.total} (${pct}%)`;
+  } else {
+    txt.textContent = state.lang === 'zh' ? '特效清单加载中...' : 'Loading VFX pack...';
+  }
+}
+
+async function preloadCombatProfile(modelId = state.activeModelId) {
+  if (!studio) return null;
+  const mid = modelId || 'chr_0036_jsspsi';
+  const profile = await fetchCombatProfile(mid);
+  if (mid !== state.activeModelId) return null;
+  activeCombatProfile = profile;
+  applySkillDockProfileUI(profile);
+  await studio.setCombatProfile?.(profile, { waitForVfx: false });
+  updateVfxLoadingUI();
+  return profile;
+}
 
 async function fetchPackedMotionRaw(id, modelId = state.activeModelId) {
   const q = modelId ? `&model=${encodeURIComponent(modelId)}` : '';
@@ -1209,73 +1264,131 @@ function applySkillDockProfileUI(profile) {
 
   const labelMap = {
     attack: profile?.skills?.attack?.labelZh || t('skillAutoName'),
-    q: profile?.skills?.q?.labelZh || (isDefaultJsspsi ? '断锋' : '战技'),
-    w: profile?.skills?.w?.labelZh || '连携',
-    e: profile?.skills?.e?.labelZh || '突进',
-    r: profile?.skills?.r?.labelZh || '终结技',
+    q: profile?.skills?.q?.labelZh || (isDefaultJsspsi ? '断锋' : t('skillQName')),
+    w: profile?.skills?.w?.labelZh || t('skillWName'),
+    e: profile?.skills?.e?.labelZh || t('skillEName'),
+    r: profile?.skills?.r?.labelZh || t('skillRName'),
   };
+  const keyMap = { attack: 'A / J', q: 'Q', w: 'W', e: 'E / Space', r: 'R' };
+  const opName = state.lang === 'zh'
+    ? (profile?.nameZh || getActiveModelDisplay().name)
+    : (profile?.nameEn || getActiveModelDisplay().name);
+
+  if (elQ) elQ.setAttribute('alt', labelMap.q);
+  if (elW) elW.setAttribute('alt', labelMap.w);
+  if (elR) elR.setAttribute('alt', labelMap.r);
+
   for (const [sid, btn] of Object.entries(dom.skillBtns || {})) {
     const nm = btn?.querySelector('.skill-name');
-    if (nm && labelMap[sid]) nm.textContent = labelMap[sid];
+    const dispLabel = state.lang === 'zh'
+      ? (profile?.skills?.[sid]?.labelZh || labelMap[sid])
+      : (profile?.skills?.[sid]?.labelEn || labelMap[sid]);
+    if (nm && dispLabel) nm.textContent = dispLabel;
+    if (btn && dispLabel) {
+      btn.setAttribute('title', `${opName} · ${dispLabel} (${keyMap[sid] || sid.toUpperCase()})`);
+    }
   }
 }
 
 async function loadMapWalkSkillPack(renderer, modelId = state.activeModelId) {
   if (!renderer) return;
   const mid = modelId || 'chr_0036_jsspsi';
-  const profile = await fetchCombatProfile(mid);
-  activeCombatProfile = profile;
-  applySkillDockProfileUI(profile);
+  const task = (async () => {
+    const profile = await fetchCombatProfile(mid);
+    if (mid !== state.activeModelId) return;
+    activeCombatProfile = profile;
+    applySkillDockProfileUI(profile);
 
-  await renderer.setCombatProfile?.(profile);
+    // Non-blocking: start VFX pack download immediately without stalling skill clips or weapons
+    await renderer.setCombatProfile?.(profile, { waitForVfx: false });
+    updateVfxLoadingUI();
 
-  // Collect required combat clip IDs
-  let clipIds;
-  if (profile?.skills) {
     const s = new Set(['3c_dash']);
-    for (const sk of Object.values(profile.skills)) {
-      for (const st of sk.stages || []) {
-        if (st.clipId) s.add(st.clipId);
+    if (profile?.skills) {
+      for (const sk of Object.values(profile.skills)) {
+        for (const st of sk.stages || []) {
+          if (st.clipId) s.add(st.clipId);
+        }
       }
+    } else if (mid === 'chr_0036_jsspsi') {
+      for (const cid of JSSPSI_BUILTIN_SKILL_CLIP_IDS) s.add(cid);
     }
-    clipIds = [...s];
-  } else {
-    clipIds = MAP_WALK_SKILL_CLIP_IDS;
-  }
+    const clipIds = [...s];
 
-  const clipKey = `${mid}:${clipIds.join(',')}`;
-  let clipMap = skillClipPackCache.get(clipKey);
-  if (!clipMap) {
-    const entries = await Promise.all(clipIds.map(async (cid) => [cid, await fetchPackedMotionRaw(cid, mid)]));
-    clipMap = {};
-    for (const [cid, val] of entries) {
-      if (val) clipMap[cid] = val;
-    }
-    skillClipPackCache.set(clipKey, clipMap);
-  }
-  renderer.setSkillClips?.(clipMap);
+    const clipKey = `${mid}:${clipIds.join(',')}`;
+    const loadClipsPromise = (async () => {
+      let clipMap = skillClipPackCache.get(clipKey);
+      if (!clipMap) {
+        const entries = await Promise.all(clipIds.map(async (cid) => [cid, await fetchPackedMotionRaw(cid, mid)]));
+        clipMap = {};
+        for (const [cid, val] of entries) {
+          if (val) clipMap[cid] = val;
+        }
+        skillClipPackCache.set(clipKey, clipMap);
+      }
+      if (mid === state.activeModelId) {
+        renderer.setSkillClips?.(clipMap, { replace: true });
+      }
+    })();
 
-  const mainUrl = profile
-    ? (profile.weapons?.main?.url || null)
-    : '/models/wpn_claym_0018_refined.glb';
-  const offhandUrl = profile
-    ? (profile.weapons?.offhand?.url || null)
-    : '/models/jsspsi_inkbrush.glb';
-  const wSig = `${mid}|${mainUrl || ''}|${offhandUrl || ''}`;
-  if (loadedWeaponSignature !== wSig) {
-    loadedWeaponSignature = wSig;
-    if (mainUrl || offhandUrl) {
-      await renderer.loadWeaponModel?.(mainUrl, offhandUrl);
-    } else {
-      renderer.clearWeaponModels?.();
-    }
-  }
+    const mainUrl = profile
+      ? (profile.weapons?.main?.url || null)
+      : '/models/wpn_claym_0018_refined.glb';
+    const offhandUrl = profile
+      ? (profile.weapons?.offhand?.url || null)
+      : '/models/jsspsi_inkbrush.glb';
+    const wSig = `${mid}|${mainUrl || ''}|${offhandUrl || ''}`;
+    const hasLoadedWeapons = Boolean(renderer.weaponMount || renderer.brushMount);
+    const loadWeaponsPromise = (async () => {
+      if (loadedWeaponSignature !== wSig || (!hasLoadedWeapons && (mainUrl || offhandUrl))) {
+        loadedWeaponSignature = wSig;
+        if (mainUrl || offhandUrl) {
+          await renderer.loadWeaponModel?.(mainUrl, offhandUrl);
+        } else {
+          renderer.clearWeaponModels?.();
+        }
+      }
+    })();
 
-  const needsJsspsiSummons = !profile || profile.id === 'chr_0036_jsspsi' || Boolean(profile.summons);
-  if (needsJsspsiSummons && summonsLoadedForRenderer !== renderer) {
-    summonsLoadedForRenderer = renderer;
-    await renderer.loadSummonModels?.('/models/jsspsi_inkphantom.glb', '/models/jsspsi_inklong.glb', '/models/jsspsi_ayao.glb');
+    const needsJsspsiSummons = profile?.id === 'chr_0036_jsspsi' || Boolean(profile?.summons) || (!profile && mid === 'chr_0036_jsspsi');
+    const loadSummonsPromise = (needsJsspsiSummons && summonsLoadedForRenderer !== renderer)
+      ? (async () => {
+          summonsLoadedForRenderer = renderer;
+          await renderer.loadSummonModels?.('/models/jsspsi_inkphantom.glb', '/models/jsspsi_inklong.glb', '/models/jsspsi_ayao.glb');
+        })()
+      : Promise.resolve();
+
+    await Promise.all([loadClipsPromise, loadWeaponsPromise, loadSummonsPromise]);
+  })();
+
+  activeSkillPackPromise = task;
+  try {
+    await task;
+  } finally {
+    if (activeSkillPackPromise === task) activeSkillPackPromise = null;
   }
+}
+
+const CODE_TO_KEY = {
+  KeyA: 'a',
+  KeyJ: 'j',
+  KeyQ: 'q',
+  KeyW: 'w',
+  KeyE: 'e',
+  KeyR: 'r',
+  KeyS: 's',
+  KeyH: 'h',
+  KeyT: 't',
+  KeyM: 'm',
+  Space: ' ',
+  Escape: 'escape',
+  ArrowLeft: 'arrowleft',
+  ArrowRight: 'arrowright',
+};
+
+function resolvePhysicalKey(e) {
+  if (e?.code && CODE_TO_KEY[e.code]) return CODE_TO_KEY[e.code];
+  return (e?.key || '').toLowerCase();
 }
 
 const heldSkillKeys = new Map();
@@ -1300,6 +1413,13 @@ function initMapWalkSkillControls() {
       if (!state.mapWalkMode || e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
+      if (activeSkillPackPromise) {
+        showToast(state.lang === 'zh' ? '战斗动作下载中，请稍候...' : 'Downloading combat motions...');
+        activeSkillPackPromise.then(() => {
+          if (state.mapWalkMode) studio?.triggerSkill?.(skillId, { autoAim: true });
+        });
+        return;
+      }
       studio?.triggerSkill?.(skillId, { autoAim: true });
     });
     btn.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -1389,42 +1509,25 @@ async function loadMapWalkClips(modelId = state.activeModelId) {
   if (state.walkClipCache.has(mid)) {
     return state.walkClipCache.get(mid);
   }
-  const activeModel = state.models.find((m) => m.id === mid);
-  const walkId = '3c_walk';
-  const runId = '3c_run';
-  const sprintId = '3c_sprint';
-  const idleId = '3c_idle';
-  const q = `model=${encodeURIComponent(mid)}`;
-  const [walkMetaRes, walkBinRes, idleMetaRes, idleBinRes, runMetaRes, runBinRes, sprintMetaRes, sprintBinRes] = await Promise.all([
-    fetch(`/api/motion/${encodeURIComponent(walkId)}?${q}`),
-    fetch(`/api/motion-bin/${encodeURIComponent(walkId)}?${q}`),
-    fetch(`/api/motion/${encodeURIComponent(idleId)}?${q}`),
-    fetch(`/api/motion-bin/${encodeURIComponent(idleId)}?${q}`),
-    fetch(`/api/motion/${encodeURIComponent(runId)}?${q}`),
-    fetch(`/api/motion-bin/${encodeURIComponent(runId)}?${q}`),
-    fetch(`/api/motion/${encodeURIComponent(sprintId)}?${q}`),
-    fetch(`/api/motion-bin/${encodeURIComponent(sprintId)}?${q}`),
+  const [walk, idle, run, sprint] = await Promise.all([
+    fetchPackedMotionRaw('3c_walk', mid),
+    fetchPackedMotionRaw('3c_idle', mid),
+    fetchPackedMotionRaw('3c_run', mid),
+    fetchPackedMotionRaw('3c_sprint', mid),
   ]);
-  if (!walkMetaRes.ok || !walkBinRes.ok) {
-    throw new Error(`Walk clip unavailable (${walkId})`);
+  if (!walk) {
+    throw new Error('Walk clip unavailable (3c_walk)');
   }
-  const [walkMeta, walkBuf] = await Promise.all([walkMetaRes.json(), walkBinRes.arrayBuffer()]);
-  let idleMeta = null;
-  let idleBuf = null;
-  if (idleMetaRes.ok && idleBinRes.ok) {
-    [idleMeta, idleBuf] = await Promise.all([idleMetaRes.json(), idleBinRes.arrayBuffer()]);
-  }
-  let runMeta = null;
-  let runBuf = null;
-  if (runMetaRes.ok && runBinRes.ok) {
-    [runMeta, runBuf] = await Promise.all([runMetaRes.json(), runBinRes.arrayBuffer()]);
-  }
-  let sprintMeta = null;
-  let sprintBuf = null;
-  if (sprintMetaRes.ok && sprintBinRes.ok) {
-    [sprintMeta, sprintBuf] = await Promise.all([sprintMetaRes.json(), sprintBinRes.arrayBuffer()]);
-  }
-  const bundle = { walkMeta, walkBuf, idleMeta, idleBuf, runMeta, runBuf, sprintMeta, sprintBuf };
+  const bundle = {
+    walkMeta: walk.meta,
+    walkBuf: walk.buf,
+    idleMeta: idle?.meta || null,
+    idleBuf: idle?.buf || null,
+    runMeta: run?.meta || null,
+    runBuf: run?.buf || null,
+    sprintMeta: sprint?.meta || null,
+    sprintBuf: sprint?.buf || null,
+  };
   state.walkClipCache.set(mid, bundle);
   return bundle;
 }
@@ -1438,8 +1541,12 @@ async function toggleMapWalkMode(force) {
     setLeftDrawer(false);
     setModelsDrawer(false);
     setRightDrawer(false);
+    showToast(state.lang === 'zh' ? '正在载入战斗动作与武器资源...' : 'Loading combat motions & weapons...');
     try {
-      const bundle = await loadMapWalkClips(state.activeModelId);
+      const [bundle] = await Promise.all([
+        loadMapWalkClips(state.activeModelId),
+        loadMapWalkSkillPack(studio, state.activeModelId),
+      ]);
       if (studio && typeof studio.setWalkClips === 'function') {
         studio.setWalkClips(
           bundle.walkMeta,
@@ -1453,7 +1560,7 @@ async function toggleMapWalkMode(force) {
         );
       }
     } catch (err) {
-      console.warn('[JsspsiStudio] Failed to load walk clips:', err);
+      console.warn('[EndfieldStudio] Failed to load combat walk assets:', err);
       showToast(t('toastMotionFailed'));
       return;
     }
@@ -1468,11 +1575,11 @@ async function toggleMapWalkMode(force) {
     initMapWalkSkillControls();
     studio?.setMapWalkMode?.(true);
     state.mapWalkCombat = null;
-    await loadMapWalkSkillPack(studio).catch((err) => console.warn('Skill pack load:', err));
     setOption('backgroundGrid', true, { skipRenderer: true });
     renderCameraPresets();
     updatePlaybackUI();
     updateMapWalkHudUI();
+    updateVfxLoadingUI();
     showToast(t('toastMapWalkOn'));
   } else {
     state.mapWalkMode = false;
@@ -1487,6 +1594,7 @@ async function toggleMapWalkMode(force) {
     setOption('backgroundGrid', Boolean(studio?.options?.backgroundGrid), { skipRenderer: true });
     renderCameraPresets();
     updateMapWalkHudUI();
+    updateVfxLoadingUI();
     showToast(t('toastMapWalkOff'));
   }
 }
@@ -1759,9 +1867,22 @@ function inferCategoryLabel(rawCat) {
   return String(rawCat);
 }
 
-function normalizeMotionsPayload(payload) {
+function normalizeMotionsPayload(payload, modelId = state.activeModelId) {
   let rawList = [];
   let defaultId = null;
+  const catOrder = [];
+  const catMetaMap = new Map();
+  const isNonJsspsi = Boolean(modelId && modelId !== 'chr_0036_jsspsi');
+
+  const registerCat = (cid, labelZh, labelEn) => {
+    if (!cid || catMetaMap.has(cid)) return;
+    catOrder.push(cid);
+    catMetaMap.set(cid, {
+      id: cid,
+      labelZh: labelZh || inferCategoryLabel(cid),
+      labelEn: labelEn || cid,
+    });
+  };
 
   if (Array.isArray(payload)) {
     rawList = payload;
@@ -1775,9 +1896,11 @@ function normalizeMotionsPayload(payload) {
         const catId = cat.id || cat.category || 'other';
         const catLabelZh = cat.labelZh || cat.titleZh || cat.label || catId;
         const catLabelEn = cat.labelEn || cat.titleEn || cat.label || catId;
+        registerCat(catId, catLabelZh, catLabelEn);
         for (const item of (cat.items || [])) {
           const itemId = String(item.id ?? item.key ?? item.name ?? '');
           if (!itemId || seen.has(itemId)) continue;
+          if (isNonJsspsi && /^si_\d+/i.test(itemId)) continue;
           seen.add(itemId);
           rawList.push({
             ...item,
@@ -1791,6 +1914,7 @@ function normalizeMotionsPayload(payload) {
         for (const item of payload.featured) {
           const itemId = String(item.id ?? item.key ?? item.name ?? '');
           if (!itemId || seen.has(itemId)) continue;
+          if (isNonJsspsi && /^si_\d+/i.test(itemId)) continue;
           seen.add(itemId);
           rawList.unshift({ ...item, featured: true });
         }
@@ -1805,24 +1929,34 @@ function normalizeMotionsPayload(payload) {
     }
   }
 
-  const normalized = rawList.map((m, idx) => {
+  const normalized = [];
+  for (let idx = 0; idx < rawList.length; idx++) {
+    const m = rawList[idx];
     const id = String(m.id ?? m.key ?? m.name ?? `motion_${idx}`);
+    if (isNonJsspsi && /^si_\d+/i.test(id)) continue;
     const titleZh = m.titleZh || m.nameZh || m.labelZh || m.title || m.displayName || m.label || m.name || id;
     const titleEn = m.titleEn || m.nameEn || m.labelEn || m.title || m.displayName || m.label || m.name || id;
     const category = m.category || m.group || m.cat || 'other';
     const categoryLabelZh = m.categoryLabelZh || null;
     const categoryLabelEn = m.categoryLabelEn || null;
+    registerCat(category, categoryLabelZh, categoryLabelEn);
     const duration = Number(m.duration ?? m.durationSec ?? m.length ?? (m.frames && m.fps ? m.frames / m.fps : 0));
     const sizeBytes = Number(m.sizeBytes ?? m.size ?? m.binSize ?? m.bytes ?? 0);
     const frames = Number(m.frames ?? m.frameCount ?? 0);
     const fps = Number(m.fps ?? 60);
+    const playable = m.playable !== false;
+    const source = m.source || '';
     const featured = Boolean(m.featured || m.curated || m.recommended || featuredIds.has(id) || id === defaultId);
-    return { id, titleZh, titleEn, category, categoryLabelZh, categoryLabelEn, duration, sizeBytes, frames, fps, featured };
-  });
+    normalized.push({ id, titleZh, titleEn, category, categoryLabelZh, categoryLabelEn, duration, sizeBytes, frames, fps, playable, source, featured });
+  }
+
+  if (isNonJsspsi && defaultId && /^si_\d+/i.test(defaultId)) {
+    defaultId = null;
+  }
 
   // Ensure curated tab always has meaningful picks even if server didn't tag featured
   if (normalized.length > 0 && !normalized.some((m) => m.featured)) {
-    const curatedRx = /(idle|stand|lobby|show|walk|run|skill|ult|emote|pose|wait)/i;
+    const curatedRx = /(relax|idle|stand|lobby|show|walk|run|skill|ult|emote|pose|wait|atk)/i;
     let count = 0;
     for (const m of normalized) {
       if (m.id === defaultId || curatedRx.test(m.id) || curatedRx.test(m.titleEn)) {
@@ -1837,14 +1971,52 @@ function normalizeMotionsPayload(payload) {
   }
 
   if (!defaultId && normalized.length > 0) {
-    defaultId = normalized.find((m) => m.featured)?.id || normalized[0].id;
+    defaultId = normalized.find((m) => m.featured && m.playable)?.id
+      || normalized.find((m) => m.playable)?.id
+      || normalized[0].id;
   }
 
-  return { motions: normalized, defaultId };
+  const categories = catOrder.map((cid) => {
+    const meta = catMetaMap.get(cid);
+    const count = normalized.filter((m) => m.category === cid).length;
+    return { ...meta, count };
+  }).filter((c) => c.count > 0);
+
+  return { motions: normalized, defaultId, categories };
 }
 
 function modelQueryParam() {
   return `model=${encodeURIComponent(state.activeModelId || 'chr_0036_jsspsi')}`;
+}
+
+function getActiveModelDisplay() {
+  const m = state.models.find((x) => x.id === state.activeModelId)
+    || state.catalogItems.find((x) => x.id === state.activeModelId)
+    || null;
+  const id = m?.id || state.activeModelId || 'chr_0036_jsspsi';
+  const name = m ? (state.lang === 'zh' ? (m.nameZh || m.id) : (m.nameEn || m.id)) : id;
+  return { m, id, name };
+}
+
+function updateBrandForActiveModel() {
+  const { id, name } = getActiveModelDisplay();
+  const studioName = `${name} · Endfield Studio`;
+  document.title = studioName;
+  if (dom.loadingTitle) dom.loadingTitle.textContent = studioName;
+  if (dom.loadingGlyph) dom.loadingGlyph.textContent = (name && name.length > 0) ? name[0] : 'E';
+  if (dom.brandTooltip) dom.brandTooltip.textContent = studioName;
+  if (dom.btnHome) {
+    const tip = state.lang === 'zh' ? `${studioName}（重置视角）` : `${studioName} (Reset View)`;
+    dom.btnHome.setAttribute('title', tip);
+    dom.btnHome.setAttribute('aria-label', studioName);
+  }
+  if (dom.aboutModalTitle) dom.aboutModalTitle.textContent = studioName;
+  if (dom.motionOperatorBar) {
+    const sub = state.lang === 'zh' ? `${name} · 动作资产目录` : `${name} · Animation Catalog`;
+    dom.motionOperatorBar.innerHTML = `<strong>${escapeHtml(sub)}</strong><span class="motion-operator-id">${escapeHtml(id)}</span>`;
+    dom.motionOperatorBar.classList.remove('hidden');
+  }
+  updateAboutModelMeta();
 }
 
 function updateAboutModelMeta() {
@@ -2226,8 +2398,10 @@ async function selectModelById(id) {
   state.activeModelId = id;
   state.activeMotionId = null;
   state.activeExpressionId = null;
+  state.activeMotionCategory = 'all';
+  loadedWeaponSignature = '';
   renderModelList();
-  updateAboutModelMeta();
+  updateBrandForActiveModel();
 
   dom.loadingOverlay.classList.remove('fade-out');
   dom.loadingError.classList.add('hidden');
@@ -2250,13 +2424,17 @@ async function selectModelById(id) {
 
     if (state.mapWalkMode) {
       try {
-        const bundle = await loadMapWalkClips(id);
+        const [bundle] = await Promise.all([
+          loadMapWalkClips(id),
+          loadMapWalkSkillPack(studio, id),
+        ]);
         if (seq !== state.modelSwitchSeq) return;
         studio?.setWalkClips?.(bundle.walkMeta, bundle.walkBuf, bundle.idleMeta, bundle.idleBuf, bundle.runMeta, bundle.runBuf, bundle.sprintMeta, bundle.sprintBuf);
-        await loadMapWalkSkillPack(studio, id);
       } catch (err) {
-        console.warn('[JsspsiStudio] Walk clip reload skipped:', err);
+        console.warn('[EndfieldStudio] Walk clip reload skipped:', err);
       }
+    } else {
+      preloadCombatProfile(id).catch(() => {});
     }
 
     try {
@@ -2271,7 +2449,7 @@ async function selectModelById(id) {
     showToast(t('toastModelSwitched', displayName));
   } catch (err) {
     if (seq !== state.modelSwitchSeq) return;
-    console.error('[JsspsiStudio] Failed to switch model:', id, err);
+    console.error('[EndfieldStudio] Failed to switch model:', id, err);
     setTimeout(hideLoading, 200);
     showToast(t('toastModelFailed'));
   }
@@ -2282,35 +2460,50 @@ async function fetchAndInitMotions() {
     const res = await fetch(`/api/motions?${modelQueryParam()}`);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
-    const { motions, defaultId } = normalizeMotionsPayload(data);
+    const { motions, defaultId, categories } = normalizeMotionsPayload(data, state.activeModelId);
     state.motions = motions;
+    state.motionCategories = categories;
+    state.activeMotionCategory = 'all';
     dom.motionCountBadge.textContent = String(motions.length);
     dom.aboutMotions.textContent = formatNumber(motions.length);
+    updateBrandForActiveModel();
+    renderMotionCategoryPills();
     renderMotionList();
 
     if (defaultId) {
       await selectMotionById(defaultId, { isInitial: true });
     }
   } catch (err) {
-    console.warn('[JsspsiStudio] Failed to load /api/motions:', err);
+    console.warn('[EndfieldStudio] Failed to load /api/motions:', err);
     dom.motionList.innerHTML = `<div class="empty-state">${escapeHtml(t('noMotionsFound'))}</div>`;
   }
 }
 
-async function selectMotionById(id, { isInitial = false } = {}) {
+function loadAndPlayMotion(id) {
+  if (!id) return Promise.resolve();
+  return selectMotionById(id, { isInitial: false, forcePlay: true });
+}
+
+async function selectMotionById(id, { isInitial = false, forcePlay = !isInitial } = {}) {
   const seq = ++state.motionLoadSeq;
   state.activeMotionId = id;
+  state.loadingMotionId = id;
   renderMotionList();
 
   try {
-    const [metaRes, binRes] = await Promise.all([
-      fetch(`/api/motion/${encodeURIComponent(id)}?${modelQueryParam()}`),
-      fetch(`/api/motion-bin/${encodeURIComponent(id)}?${modelQueryParam()}`),
-    ]);
-    if (!metaRes.ok || !binRes.ok) {
-      throw new Error(`HTTP ${metaRes.status}/${binRes.status}`);
+    const metaRes = await fetch(`/api/motion/${encodeURIComponent(id)}?${modelQueryParam()}`);
+    if (!metaRes.ok) {
+      throw new Error(`HTTP ${metaRes.status}`);
     }
-    const [meta, buf] = await Promise.all([metaRes.json(), binRes.arrayBuffer()]);
+    const meta = await metaRes.json();
+    if (seq !== state.motionLoadSeq) return;
+
+    const binUrl = meta?.binaryUrl || `/api/motion-bin/${encodeURIComponent(id)}?${modelQueryParam()}`;
+    const binRes = await fetch(binUrl);
+    if (!binRes.ok) {
+      throw new Error(`HTTP ${binRes.status}`);
+    }
+    const buf = await binRes.arrayBuffer();
     if (seq !== state.motionLoadSeq) return; // Superseded by newer click
 
     if (studio && typeof studio.loadMotion === 'function') {
@@ -2328,16 +2521,58 @@ async function selectMotionById(id, { isInitial = false } = {}) {
     state.time = 0;
     state.frame = 0;
 
-    const shouldPlay = isInitial ? Boolean(state.options.autoplay) : Boolean(state.options.autoplay);
+    const shouldPlay = forcePlay || Boolean(state.options.autoplay);
     state.playing = shouldPlay;
     if (studio && typeof studio.setPlaying === 'function') {
       studio.setPlaying(shouldPlay);
     }
+    state.loadingMotionId = null;
+    renderMotionList();
     updatePlaybackUI();
   } catch (err) {
     if (seq !== state.motionLoadSeq) return;
-    console.error('[JsspsiStudio] Failed to load motion:', id, err);
+    state.loadingMotionId = null;
+    renderMotionList();
+    console.error('[EndfieldStudio] Failed to load motion:', id, err);
     showToast(`${t('toastMotionFailed')}: ${id}`);
+  }
+}
+
+function renderMotionCategoryPills() {
+  const host = dom.motionCategoryPills;
+  if (!host) return;
+  const cats = state.motionCategories || [];
+  if (!cats.length) {
+    host.innerHTML = '';
+    host.classList.add('hidden');
+    return;
+  }
+  host.classList.remove('hidden');
+  const total = state.motions.length;
+  const chips = [
+    { id: 'all', labelZh: '全部', labelEn: 'All', count: total },
+    ...cats,
+  ];
+  host.innerHTML = '';
+  for (const ch of chips) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cat-pill' + (state.activeMotionCategory === ch.id ? ' active' : '');
+    btn.dataset.motionCat = ch.id;
+    const lbl = state.lang === 'zh' ? (ch.labelZh || inferCategoryLabel(ch.id)) : (ch.labelEn || ch.id);
+    btn.innerHTML = `<span>${escapeHtml(lbl)}</span><span class="cat-pill-num">${ch.count}</span>`;
+    btn.addEventListener('click', () => {
+      state.activeMotionCategory = ch.id;
+      if (ch.id !== 'all' && state.motionTab === 'featured') {
+        state.motionTab = 'all';
+        dom.motionTabs?.querySelectorAll('.seg-btn').forEach((b) => {
+          b.classList.toggle('active', b.dataset.tab === 'all');
+        });
+      }
+      renderMotionCategoryPills();
+      renderMotionList();
+    });
+    host.appendChild(btn);
   }
 }
 
@@ -2349,8 +2584,10 @@ function renderMotionList() {
   }
 
   const q = state.motionSearch.trim().toLowerCase();
+  const catFilter = state.activeMotionCategory || 'all';
   const filtered = state.motions.filter((m) => {
-    if (state.motionTab === 'featured' && !m.featured && !q) return false;
+    if (catFilter !== 'all' && m.category !== catFilter) return false;
+    if (state.motionTab === 'featured' && catFilter === 'all' && !m.featured && !q) return false;
     if (!q) return true;
     return (
       m.id.toLowerCase().includes(q) ||
@@ -2407,9 +2644,10 @@ function renderMotionList() {
 
     for (const m of items) {
       const isActive = m.id === state.activeMotionId;
+      const isLoading = m.id === state.loadingMotionId;
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'motion-item' + (isActive ? ' active' : '');
+      btn.className = 'motion-item' + (isActive ? ' active' : '') + (isLoading ? ' is-loading' : '');
       btn.dataset.motionId = m.id;
 
       const title = state.lang === 'zh' ? m.titleZh : m.titleEn;
@@ -2439,7 +2677,13 @@ function renderMotionList() {
           <span class="motion-item-progress-fill" style="width:${pct.toFixed(1)}%;"></span>
         </span>
       `;
-      btn.addEventListener('click', () => selectMotionById(m.id));
+      btn.addEventListener('click', () => {
+        if (m.playable === false) {
+          showToast(state.lang === 'zh' ? '该动作尚未导出二进制序列' : 'Motion binary not exported yet');
+          return;
+        }
+        selectMotionById(m.id, { forcePlay: true });
+      });
       itemsWrap.appendChild(btn);
     }
 
@@ -2539,14 +2783,18 @@ async function selectExpressionById(id) {
     const cacheKey = `${state.activeModelId}:${id}`;
     let cached = state.expressionCache.get(cacheKey);
     if (!cached) {
-      const [metaRes, binRes] = await Promise.all([
-        fetch(`/api/expression/${encodeURIComponent(id)}?${modelQueryParam()}`),
-        fetch(`/api/expression-bin/${encodeURIComponent(id)}?${modelQueryParam()}`),
-      ]);
-      if (!metaRes.ok || !binRes.ok) {
-        throw new Error(`HTTP ${metaRes.status}/${binRes.status}`);
+      const metaRes = await fetch(`/api/expression/${encodeURIComponent(id)}?${modelQueryParam()}`);
+      if (!metaRes.ok) {
+        throw new Error(`HTTP ${metaRes.status}`);
       }
-      const [meta, buf] = await Promise.all([metaRes.json(), binRes.arrayBuffer()]);
+      const meta = await metaRes.json();
+      if (seq !== state.expressionLoadSeq) return;
+      const binUrl = meta?.binaryUrl || `/api/expression-bin/${encodeURIComponent(id)}?${modelQueryParam()}`;
+      const binRes = await fetch(binUrl);
+      if (!binRes.ok) {
+        throw new Error(`HTTP ${binRes.status}`);
+      }
+      const buf = await binRes.arrayBuffer();
       cached = { meta, buf };
       state.expressionCache.set(cacheKey, cached);
     }
@@ -2785,7 +3033,7 @@ function buildScreenshotFilename() {
   const now = new Date();
   const pad = (n) => String(n).padStart(2, '0');
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  return `jsspsi-studio-${stamp}.png`;
+  return `${state.activeModelId || 'endfield'}-studio-${stamp}.png`;
 }
 
 function downloadUrl(url, filename) {
@@ -2958,6 +3206,10 @@ function wireEvents() {
     const btn = e.target.closest('.seg-btn');
     if (!btn) return;
     state.motionTab = btn.dataset.tab;
+    if (state.motionTab === 'featured') {
+      state.activeMotionCategory = 'all';
+      renderMotionCategoryPills();
+    }
     dom.motionTabs.querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
     renderMotionList();
   });
@@ -3198,7 +3450,7 @@ function wireEvents() {
     if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
 
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' || e.code === 'Escape') {
       if (studio?.cancelSkillAim?.()) {
         e.preventDefault();
         e.stopPropagation();
@@ -3208,7 +3460,7 @@ function wireEvents() {
       return;
     }
 
-    const k = e.key.toLowerCase();
+    const k = resolvePhysicalKey(e);
     if (k === 's') {
       e.preventDefault();
       e.stopPropagation();
@@ -3225,12 +3477,19 @@ function wireEvents() {
     e.stopPropagation();
     e.stopImmediatePropagation?.();
     if (e.repeat || heldSkillKeys.has(skillId)) return;
+    if (activeSkillPackPromise) {
+      showToast(state.lang === 'zh' ? '战斗动作下载中，请稍候...' : 'Downloading combat motions...');
+      activeSkillPackPromise.then(() => {
+        if (state.mapWalkMode) studio?.triggerSkill?.(skillId, { autoAim: true });
+      });
+      return;
+    }
     heldSkillKeys.set(skillId, { key: k, downMs: performance.now() });
     studio?.startSkillAim?.(skillId, 'key');
   }, { capture: true });
 
   document.addEventListener('keyup', (e) => {
-    const k = e.key.toLowerCase();
+    const k = resolvePhysicalKey(e);
     const skillId = KEY_TO_SKILL_ID[k];
     if (!skillId) return;
     const held = heldSkillKeys.get(skillId);
@@ -3246,7 +3505,7 @@ function wireEvents() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
+    if (e.key === 'Escape' || e.code === 'Escape') {
       if (state.activeModal) {
         closeModals();
         return;
@@ -3268,15 +3527,15 @@ function wireEvents() {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (isEditableTarget(e.target)) return;
 
-    const key = e.key.toLowerCase();
-    if (state.mapWalkMode && (e.code === 'Space' || key === 'w' || key === 'r' || key === 's')) return;
-    if (e.code === 'Space') {
+    const key = resolvePhysicalKey(e);
+    if (state.mapWalkMode && (key === ' ' || key === 'w' || key === 'r' || key === 's')) return;
+    if (key === ' ') {
       e.preventDefault();
       togglePlayback();
-    } else if (e.key === 'ArrowLeft') {
+    } else if (key === 'arrowleft') {
       e.preventDefault();
       if (studio && typeof studio.stepFrame === 'function') studio.stepFrame(-1);
-    } else if (e.key === 'ArrowRight') {
+    } else if (key === 'arrowright') {
       e.preventDefault();
       if (studio && typeof studio.stepFrame === 'function') studio.stepFrame(1);
     } else if (key === 'h') {
@@ -3422,6 +3681,38 @@ function createRendererCallbacks() {
       updateMapWalkHudUI(walkState);
     },
 
+    onVfxProgress(status) {
+      updateVfxLoadingUI(status);
+    },
+
+    onVfxPending(status) {
+      updateVfxLoadingUI(status);
+      const now = performance.now();
+      if (now - lastVfxPendingToastMs > 2200) {
+        lastVfxPendingToastMs = now;
+        const pct = status?.total > 0 ? ` (${status.loaded}/${status.total})` : '';
+        showToast(state.lang === 'zh' ? `技能特效资源下载中${pct}，已启用基础特效` : `Downloading VFX${pct}...`);
+      }
+    },
+
+    onSkillClipMissing(skillId, clipId) {
+      const retryKey = `${state.activeModelId}:${clipId || skillId}`;
+      if (retryingSkillClips.has(retryKey)) {
+        showToast(state.lang === 'zh' ? `该干员暂无此技能动作 (${clipId || skillId})` : `Skill clip unavailable (${clipId || skillId})`);
+        return;
+      }
+      retryingSkillClips.add(retryKey);
+      const pending = activeSkillPackPromise || loadMapWalkSkillPack(studio, state.activeModelId);
+      showToast(state.lang === 'zh' ? `战斗动作加载中 (${clipId || skillId})...` : `Loading combat clip (${clipId || skillId})...`);
+      pending.then(() => {
+        if (!state.mapWalkMode) return;
+        if (clipId && studio?.mapWalk?.skillClips?.[clipId]) {
+          retryingSkillClips.delete(retryKey);
+          studio.triggerSkill?.(skillId, { autoAim: true });
+        }
+      }).catch(() => {});
+    },
+
     onError(err) {
       const msg = err instanceof Error ? err.message : String(err);
       showLoadingError(msg);
@@ -3430,6 +3721,12 @@ function createRendererCallbacks() {
 }
 
 async function bootstrap() {
+  const initialUrlId = new URLSearchParams(window.location.search).get('id');
+  if (initialUrlId) {
+    state.activeModelId = initialUrlId;
+    state.inspectedItemId = initialUrlId;
+  }
+
   wireEvents();
   syncAllOptionControls();
   applyTranslations();
@@ -3462,16 +3759,16 @@ async function bootstrap() {
       }
       renderCatalogCategoryPills();
       renderModelList();
-      updateAboutModelMeta();
+      updateBrandForActiveModel();
       inspectCatalogItem(state.inspectedItemId, false);
     }
   } catch (err) {
-    console.warn('[JsspsiStudio] Failed to load /api/models or /api/catalog:', err);
+    console.warn('[EndfieldStudio] Failed to load /api/models or /api/catalog:', err);
   }
 
   const startLabel = initialModel
     ? (state.lang === 'zh' ? initialModel.nameZh : initialModel.nameEn)
-    : 'chr_0036_jsspsi';
+    : getActiveModelDisplay().name;
   setLoading(12, initialModel ? t('switchingModel', startLabel) : t('loadingModel'));
 
   try {
@@ -3487,7 +3784,7 @@ async function bootstrap() {
     renderCameraPresets();
     renderExpressionPresets();
     refreshAboutModalStats();
-    updateAboutModelMeta();
+    updateBrandForActiveModel();
 
     setLoading(86, t('loadingMotionsStage'));
     await Promise.all([
@@ -3495,10 +3792,12 @@ async function bootstrap() {
       fetchAndInitExpressions(),
     ]);
 
-    setLoading(100, t('brandTitle'));
+    preloadCombatProfile(state.activeModelId).catch(() => {});
+
+    setLoading(100, getActiveModelDisplay().name);
     setTimeout(hideLoading, 180);
   } catch (err) {
-    console.error('[JsspsiStudio] Initialization failed:', err);
+    console.error('[EndfieldStudio] Initialization failed:', err);
     showLoadingError(err instanceof Error ? err.message : String(err));
   }
 }

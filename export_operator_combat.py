@@ -85,7 +85,17 @@ OPERATOR_PRESETS: dict[str, dict] = {
             "tt_r": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/battle/a_actor_tangtang_battle_skill_ult.fbx", "终结技｜大洋漩涡", "Ultimate R (Ocean Vortex)", False, "battle"),
             "tt_power": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/battle/a_actor_tangtang_battle_power_attack.fbx", "重击｜蓄力水弹", "Power Attack", False, "battle"),
             "tt_idle_b": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/battle/a_actor_tangtang_battle_to_idle.fbx", "收枪回待机", "Battle To Idle", False, "battle"),
-            "tt_relax": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/3c/a_actor_tangtang_relax_sp_02.fbx", "休闲特殊动作", "Relax Special", False, "featured_menu"),
+            "tt_air_atk_start": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/battle/a_actor_tangtang_battle_air_atk_start.fbx", "空中攻击｜起手", "Air Attack Start", False, "battle"),
+            "tt_air_atk_loop": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/battle/a_actor_tangtang_battle_air_atk_loop.fbx", "空中攻击｜循环", "Air Attack Loop", True, "battle"),
+            "tt_air_atk_end": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/battle/a_actor_tangtang_battle_air_atk_end.fbx", "空中攻击｜落地", "Air Attack End", False, "battle"),
+            "tt_dead": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/battle/a_actor_tangtang_battle_dead.fbx", "战败倒地", "Defeated / Dead", False, "battle"),
+            "tt_relax": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/3c/a_actor_tangtang_relax_sp_02.fbx", "休闲特殊动作｜循环", "Relax Special (Loop)", True, "featured_menu"),
+            "tt_interact_gift": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/interact/a_actor_tangtang_interact_receive_gift.fbx", "收礼互动", "Receive Gift", False, "interact"),
+            "tt_sit_start": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/interact/a_actor_tangtang_interact_sit_start.fbx", "坐下互动｜开始", "Sit Start", False, "interact"),
+            "tt_sit_loop": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/interact/a_actor_tangtang_interact_sit_loop.fbx", "坐下互动｜循环", "Sit Loop", True, "interact"),
+            "tt_sit_sp": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/interact/a_actor_tangtang_interact_sit_sp.fbx", "坐下互动｜特殊", "Sit Special", False, "interact"),
+            "tt_sit_playcard": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/interact/a_actor_tangtang_interact_sit_playcard_loop.fbx", "坐下打牌｜循环", "Sit Play Card Loop", True, "interact"),
+            "tt_sit_end": ("assets/beyond/arts/entity/actor/girl/tangtang/animations/interact/a_actor_tangtang_interact_sit_end.fbx", "坐下互动｜结束", "Sit End", False, "interact"),
         },
         "skillFiles": {
             "attack_0": ("chr_0027_tangtang_attack1.json", []),
@@ -969,7 +979,7 @@ def extract_skill_icons(game, manifest, icon_names: dict[str, str], icons_dir: P
     return found
 
 
-def export_operator_combat(char_id: str) -> int:
+def export_operator_combat(char_id: str, motions_only: bool = False) -> int:
     preset = OPERATOR_PRESETS.get(char_id)
     if not preset:
         raise ValueError(f"No combat preset defined yet for {char_id}")
@@ -993,10 +1003,11 @@ def export_operator_combat(char_id: str) -> int:
     print(f"  Skeleton bones: {len(skel['paths'])}")
 
     # 2. Weapons
-    main_wpn = preset["weaponId"]
-    main_glb = models_dir / f"{main_wpn}.glb"
-    res_w = export_static_weapon_glb(game, manifest, main_wpn, main_glb)
-    print(f"  Exported weapon {main_wpn}.glb: {res_w['bytes']} bytes, meshes={res_w['meshes']}")
+    if not motions_only:
+        main_wpn = preset["weaponId"]
+        main_glb = models_dir / f"{main_wpn}.glb"
+        res_w = export_static_weapon_glb(game, manifest, main_wpn, main_glb)
+        print(f"  Exported weapon {main_wpn}.glb: {res_w['bytes']} bytes, meshes={res_w['meshes']}")
 
     # 3. Decode ACL battle & idle/relax animations (TransformBufferData + Humanoid FloatBufferData)
     avatar = find_operator_avatar(game, manifest, char_id)
@@ -1019,6 +1030,9 @@ def export_operator_combat(char_id: str) -> int:
             "data": npz_name,
         })
     (motions_dir / "catalog.json").write_text(json.dumps(motion_rows, ensure_ascii=False, indent=2), encoding="utf-8")
+    if motions_only:
+        print(f"DONE (motions-only)! Saved {len(motion_rows)} clips to {motions_dir / 'catalog.json'}")
+        return 0
 
     # 4. Parse SkillData & collect VFX prefabs
     skills_spec: dict[str, dict] = {}
@@ -1130,8 +1144,9 @@ def export_operator_combat(char_id: str) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Export per-operator Endfield combat pack")
     ap.add_argument("--char", default="chr_0027_tangtang", help="Operator ID (e.g. chr_0027_tangtang)")
+    ap.add_argument("--motions-only", action="store_true", help="Only re-export motions/skeleton/catalog.json without touching VFX/combat.json")
     args = ap.parse_args()
-    return export_operator_combat(args.char)
+    return export_operator_combat(args.char, motions_only=args.motions_only)
 
 
 if __name__ == "__main__":

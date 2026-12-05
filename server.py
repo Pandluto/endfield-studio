@@ -144,8 +144,13 @@ FACE_SUPPORT_DIR = SI_STUDIO_ROOT / "outputs" / "resource-explorer" / "native-fa
 
 MOTIONS_3C_DIR = STUDIO_DIR / "assets" / "motions_3c"
 MOTIONS_3C_CATALOG_PATH = MOTIONS_3C_DIR / "catalog_3c.json"
-CACHE_VERSION = 4
+CACHE_VERSION = 5
 DEFAULT_MOTION_ID = "si_158"  # A_actor_jsspsi_ui_overview_loop_01 (2.50s, seamless UI idle loop)
+
+OPERATOR_DEFAULT_MOTIONS: dict[str, str] = {
+    "chr_0036_jsspsi": "si_158",
+    "chr_0027_tangtang": "tt_relax",
+}
 
 FEATURED_IDS: list[str] = [
     "si_158",      # 角色界面展示待机｜循环
@@ -168,6 +173,26 @@ FEATURED_IDS: list[str] = [
     "si_012",      # 连携技
     "si_017",      # 终结技
     "si_090",      # 边走边说｜循环
+]
+
+COMMON_FEATURED_IDS: list[str] = [
+    "3c_idle",
+    "3c_walk",
+    "3c_run",
+    "3c_sprint",
+    "3c_dash",
+    "common_330",  # idle_loop
+    "common_331",  # idle_to_battle
+    "common_003",  # battle_dodge_b_l
+    "common_004",  # battle_step_l
+    "common_005",  # battle_step_r
+    "common_353",  # interact_check_end_like
+    "common_358",  # interact_cooking
+    "common_376",  # interact_sit_loop
+    "common_379",  # interact_tap
+    "common_341",  # interact_call
+    "common_389",  # interact_watch_loop
+    "common_391",  # interact_zipline_loop
 ]
 
 CATEGORY_SPECS: list[tuple[str, str, str]] = [
@@ -198,7 +223,7 @@ MIME_TYPES: dict[str, str] = {
     ".wasm": "application/wasm",
 }
 
-NO_CACHE_EXTS = {".html", ".htm", ".js", ".mjs", ".css"}
+NO_CACHE_EXTS = {".html", ".htm", ".js", ".mjs", ".css", ".json"}
 
 # Hair retargeting constants (proven geometry from hair_retarget.py)
 HAIR_MIRROR = np.diag([-1.0, 1.0, 1.0])
@@ -314,7 +339,18 @@ def _read_annotation_title(row: dict) -> str:
             pass
     # Fallback: readable title from clip name
     name = row["name"]
-    for prefix in ("A_actor_jsspsi_", "a_actor_girl_", "A_actor_girl_"):
+    for prefix in ("A_actor_jsspsi_", "a_actor_jsspsi_", "a_actor_girl_", "A_actor_girl_", "a_actor_tangtang_", "A_actor_tangtang_"):
+        if name.startswith(prefix):
+            name = name[len(prefix):]
+            break
+    return name.replace("_", " ")
+
+
+def _motion_title_en(row: dict) -> str:
+    if row.get("titleEn"):
+        return str(row["titleEn"])
+    name = str(row.get("name") or row.get("id") or "")
+    for prefix in ("A_actor_jsspsi_", "a_actor_jsspsi_", "a_actor_girl_", "A_actor_girl_", "a_actor_tangtang_", "A_actor_tangtang_"):
         if name.startswith(prefix):
             name = name[len(prefix):]
             break
@@ -449,12 +485,16 @@ class MotionEngine:
                         "id": mid,
                         "name": row["name"],
                         "title": row["title"],
+                        "titleZh": row["title"],
+                        "titleEn": _motion_title_en(row),
                         "category": row["category"],
                         "duration": round(float(row["duration"]), 4),
                         "frames": int(row["frames"]),
                         "fps": round(float(row.get("fps", 60.0)), 3),
                         "sizeBytes": data_path.stat().st_size,
                         "loop": bool(row.get("loop", True)),
+                        "playable": True,
+                        "source": "3c",
                     }
                     self._rows[mid] = row
                     self._catalog_items.append(item)
@@ -485,12 +525,16 @@ class MotionEngine:
                 "id": mid,
                 "name": row["name"],
                 "title": title,
+                "titleZh": title,
+                "titleEn": _motion_title_en(row),
                 "category": category,
                 "duration": round(duration, 4),
                 "frames": frames,
                 "fps": round(float(row.get("fps", 60.0)), 3),
                 "sizeBytes": size_bytes,
                 "loop": loop,
+                "playable": True,
+                "source": "jsspsi" if (row.get("library") == "si" or mid.startswith("si_")) else "common",
             }
             self._rows[mid] = row
             self._catalog_items.append(item)
@@ -535,12 +579,16 @@ class MotionEngine:
                             "id": mid,
                             "name": row.get("name", mid),
                             "title": row.get("title", mid),
+                            "titleZh": row.get("title", mid),
+                            "titleEn": _motion_title_en(row),
                             "category": row.get("category", "battle"),
                             "duration": round(float(row.get("duration", 1.0)), 4),
                             "frames": int(row.get("frames", 2)),
                             "fps": round(float(row.get("fps", 30.0)), 3),
                             "sizeBytes": npz_p.stat().st_size,
                             "loop": bool(row.get("loop", False)),
+                            "playable": True,
+                            "source": "operator",
                         }
                         items_by_id[mid] = item
                         items_list.append(item)
@@ -556,8 +604,33 @@ class MotionEngine:
                 except Exception as exc:
                     sys.stderr.write(f"[COMBAT] failed reading motions for {cid}: {exc}\n")
 
+    def _combat_asset_url(self, cid: str, raw_url: str | None) -> str | None:
+        if not raw_url:
+            return raw_url
+        prefix = f"/combat/{cid}/"
+        if raw_url.startswith(prefix):
+            rel = raw_url[len(prefix):].split("?", 1)[0]
+            fpath = COMBAT_DIR / cid / rel
+            if fpath.is_file():
+                return f"{prefix}{rel}?v={CACHE_VERSION}-{int(fpath.stat().st_mtime)}"
+        return raw_url
+
     def get_combat_profile(self, model_id: str) -> dict | None:
-        return self._combat_packs.get((model_id or "").strip())
+        cid = (model_id or "").strip()
+        raw = self._combat_packs.get(cid)
+        if raw is None:
+            return None
+        profile = json.loads(json.dumps(raw))
+        weapons = profile.get("weapons") or {}
+        for slot in ("main", "offhand"):
+            w = weapons.get(slot)
+            if isinstance(w, dict) and w.get("url"):
+                w["url"] = self._combat_asset_url(cid, w["url"])
+        icons = profile.get("icons") or {}
+        for k, v in list(icons.items()):
+            if isinstance(v, str):
+                icons[k] = self._combat_asset_url(cid, v)
+        return profile
 
     def _load_vfs_catalog(self) -> list[dict]:
         legacy_by_id = {e["id"]: e for e in OPERATORS_CATALOG}
@@ -601,7 +674,7 @@ class MotionEngine:
                             "metaFile": leg.get("metaFile") or f"{cid}_meta.json",
                             "manifestFile": leg.get("manifestFile") or f"native_manifest_{cid}.json",
                             "physicsFile": leg.get("physicsFile") or f"{cid}_magicacloth.json",
-                            "defaultMotion": leg.get("defaultMotion") or ("si_158" if cid == DEFAULT_MODEL_ID else "common_330"),
+                            "defaultMotion": OPERATOR_DEFAULT_MOTIONS.get(cid) or leg.get("defaultMotion") or ("si_158" if cid == DEFAULT_MODEL_ID else "common_330"),
                         })
                     return merged
             except Exception as exc:
@@ -741,7 +814,9 @@ class MotionEngine:
                 if res.returncode != 0:
                     raise RuntimeError(res.stderr.strip() or res.stdout.strip() or f"VFS extraction failed for {mid_op}")
                 source = "vfs_cached"
-            return self._register_loaded_operator(entry, source, glb_path, meta_path, physics_path)
+            info = self._register_loaded_operator(entry, source, glb_path, meta_path, physics_path)
+            self._motions_responses.pop(mid_op, None)
+            return info
 
     def ensure_portrait(self, char_id: str) -> Path | None:
         cid = (char_id or "").strip()
@@ -925,44 +1000,96 @@ class MotionEngine:
 
     def _build_motions_response(self, model_id: str = DEFAULT_MODEL_ID) -> dict:
         mid = self._resolve_model_id(model_id)
+        is_jsspsi = (mid == DEFAULT_MODEL_ID)
         op_pack = self._combat_motion_packs.get(mid)
-        all_items_by_id = dict(self._items_by_id)
+
+        # NEVER expose Jsspsi-exclusive si_* clips to non-Jsspsi operators
+        base_items = [
+            item for item in self._catalog_items
+            if is_jsspsi or item.get("source") != "jsspsi"
+        ]
+        all_items_by_id: dict[str, dict] = {item["id"]: item for item in base_items}
         if op_pack:
             all_items_by_id.update(op_pack["items"])
 
         m_cfg = self._models.get(mid, {})
-        pref_def = m_cfg.get("defaultMotion") or DEFAULT_MOTION_ID
-        default_id = pref_def if pref_def in all_items_by_id else (
-            DEFAULT_MOTION_ID if DEFAULT_MOTION_ID in all_items_by_id else self._catalog_items[0]["id"]
+        pref_def = OPERATOR_DEFAULT_MOTIONS.get(mid) or m_cfg.get("defaultMotion") or (
+            DEFAULT_MOTION_ID if is_jsspsi else "3c_idle"
         )
-        featured_order = (
-            [pref_def] + [fid for fid in FEATURED_IDS if fid != pref_def]
-            if pref_def in all_items_by_id
-            else FEATURED_IDS
-        )
-        op_featured = [item for item in (op_pack["items_list"] if op_pack else []) if item.get("category") == "featured_menu"]
-        featured = op_featured + [all_items_by_id[fid] for fid in featured_order if fid in all_items_by_id]
+        if pref_def not in all_items_by_id:
+            if op_pack:
+                menu_op = next((it["id"] for it in op_pack["items_list"] if it.get("category") == "featured_menu"), None)
+                pref_def = menu_op or op_pack["items_list"][0]["id"] if op_pack["items_list"] else pref_def
+        if pref_def not in all_items_by_id:
+            for fallback_id in (("si_158", "3c_idle", "common_330") if is_jsspsi else ("3c_idle", "common_330")):
+                if fallback_id in all_items_by_id:
+                    pref_def = fallback_id
+                    break
+        if pref_def not in all_items_by_id and base_items:
+            pref_def = base_items[0]["id"]
+        default_id = pref_def
 
-        grouped: dict[str, list[dict]] = {cid: [] for cid, _, _ in CATEGORY_SPECS}
+        # Build per-operator featured IDs without leaking si_* to other operators
+        featured_ids: list[str] = []
+        seen_feat: set[str] = set()
+
+        def _push_feat(fid: str) -> None:
+            if fid in all_items_by_id and fid not in seen_feat:
+                seen_feat.add(fid)
+                featured_ids.append(fid)
+
+        _push_feat(default_id)
         if op_pack:
             for item in op_pack["items_list"]:
-                raw_cat = item.get("category") or "combat"
-                if raw_cat == "battle":
-                    raw_cat = "combat"
-                cat_id = raw_cat if raw_cat in grouped else "combat"
-                grouped[cat_id].append(item)
-        for item in self._catalog_items:
-            grouped[item["category"]].append(item)
+                if item.get("category") == "featured_menu":
+                    _push_feat(item["id"])
+            for item in op_pack["items_list"]:
+                if item.get("category") != "dialog":
+                    _push_feat(item["id"])
+        for fid in (FEATURED_IDS if is_jsspsi else COMMON_FEATURED_IDS):
+            _push_feat(fid)
+        featured_set = set(featured_ids)
 
-        # Sort operator-exclusive clips first, then 3c_, then si_ clips
+        grouped: dict[str, list[dict]] = {cid: [] for cid, _, _ in CATEGORY_SPECS}
+        seen_grouped: set[str] = set()
+        items_clone_by_id: dict[str, dict] = {}
+
+        def _add_grouped(item: dict) -> None:
+            iid = item["id"]
+            if iid in seen_grouped:
+                return
+            seen_grouped.add(iid)
+            raw_cat = item.get("category") or "combat"
+            if raw_cat == "battle":
+                raw_cat = "combat"
+            cat_id = raw_cat if raw_cat in grouped else "combat"
+            cloned = {
+                **item,
+                "category": cat_id,
+                "featured": iid in featured_set,
+                "playable": True,
+            }
+            grouped[cat_id].append(cloned)
+            items_clone_by_id[iid] = cloned
+
+        if op_pack:
+            for item in op_pack["items_list"]:
+                _add_grouped(item)
+        for item in base_items:
+            _add_grouped(item)
+
+        # Sort operator-exclusive clips first, then 3c_, then common_, then si_ clips
         for cid in grouped:
             grouped[cid].sort(
                 key=lambda x: (
-                    0 if (op_pack and x["id"] in op_pack["items"]) else (1 if x["id"].startswith("3c_") else (2 if x["id"].startswith("si_") else 3)),
+                    0 if (op_pack and x["id"] in op_pack["items"]) else (
+                        1 if x["id"].startswith("3c_") else (2 if x["id"].startswith("common_") else 3)
+                    ),
                     x["id"],
                 )
             )
 
+        featured = [items_clone_by_id[fid] for fid in featured_ids if fid in items_clone_by_id]
         categories = [
             {
                 "id": cid,
@@ -973,11 +1100,23 @@ class MotionEngine:
             for cid, label_zh, label_en in CATEGORY_SPECS
         ]
         vfs_node = self._full_models_by_id.get(mid, {})
-        vfs_anims = vfs_node.get("children", {}).get("animations", {})
+        raw_vfs_anims = vfs_node.get("children", {}).get("animations", {})
+        vfs_anims = {
+            **raw_vfs_anims,
+            "categories": [
+                {
+                    "id": c["id"],
+                    "labelZh": c["labelZh"],
+                    "labelEn": c["labelEn"],
+                    "count": len(c["items"]),
+                }
+                for c in categories
+            ],
+        }
         return {
             "modelId": mid,
             "defaultId": default_id,
-            "total": len(self._catalog_items),
+            "total": len(items_clone_by_id),
             "featured": featured,
             "categories": categories,
             "vfsAnimations": vfs_anims,
@@ -1300,6 +1439,8 @@ class MotionEngine:
                     rest_q = np.asarray(node.get("rotation", [0.0, 0.0, 0.0, 1.0]), dtype=np.float64)
                     append_track(name, "quaternion", np.broadcast_to(rest_q, (frames, 4)))
 
+        src_path = Path(row["absDataPath"]) if row.get("absDataPath") else (MOTIONS_DIR / row["data"])
+        src_mtime = int(src_path.stat().st_mtime) if src_path.is_file() else 0
         binary = b"".join(blocks)
         metadata = {
             "id": motion_id,
@@ -1311,7 +1452,8 @@ class MotionEngine:
             "loop": item["loop"],
             "hairRetargeted": hair_retargeted,
             "cacheVersion": CACHE_VERSION,
-            "binaryUrl": f"/api/motion-bin/{motion_id}",
+            "sourceMtime": src_mtime,
+            "binaryUrl": f"/api/motion-bin/{motion_id}?v={CACHE_VERSION}-{src_mtime}",
             "binaryBytes": len(binary),
             "times": times_meta,
             "tracks": tracks,
@@ -1437,8 +1579,14 @@ class MotionEngine:
             if s_delta >= 1e-4:
                 append_track(name, "scale", s_src)
 
+        src_path = Path(row["absDataPath"]) if row.get("absDataPath") else (MOTIONS_DIR / row["data"])
+        src_mtime = int(src_path.stat().st_mtime) if src_path.is_file() else 0
         binary = b"".join(blocks)
-        bin_url = f"/api/motion-bin/{motion_id}" if is_default_model else f"/api/motion-bin/{motion_id}?model={model_id}"
+        bin_url = (
+            f"/api/motion-bin/{motion_id}?v={CACHE_VERSION}-{src_mtime}"
+            if is_default_model
+            else f"/api/motion-bin/{motion_id}?model={model_id}&v={CACHE_VERSION}-{src_mtime}"
+        )
         metadata = {
             "id": motion_id,
             "modelId": model_id,
@@ -1450,6 +1598,7 @@ class MotionEngine:
             "loop": item["loop"],
             "nativeDirect": True,
             "cacheVersion": CACHE_VERSION,
+            "sourceMtime": src_mtime,
             "binaryUrl": bin_url,
             "binaryBytes": len(binary),
             "times": times_meta,
@@ -1477,6 +1626,8 @@ class MotionEngine:
         if row is None:
             raise KeyError(f"Motion not found: {motion_id}")
 
+        src_path = Path(row["absDataPath"]) if row.get("absDataPath") else (MOTIONS_DIR / row["data"])
+        src_mtime = int(src_path.stat().st_mtime) if src_path.is_file() else 0
         cdir = self._active_cache_dir(mid)
         json_path = cdir / f"{motion_id}.json"
         bin_path = cdir / f"{motion_id}.bin"
@@ -1487,6 +1638,7 @@ class MotionEngine:
                 cached = json.loads(json_path.read_text(encoding="utf-8"))
                 if (
                     cached.get("cacheVersion") == CACHE_VERSION
+                    and cached.get("sourceMtime") == src_mtime
                     and cached.get("id") == motion_id
                     and cached.get("binaryBytes") == bin_path.stat().st_size
                 ):
@@ -1501,6 +1653,7 @@ class MotionEngine:
                     cached = json.loads(json_path.read_text(encoding="utf-8"))
                     if (
                         cached.get("cacheVersion") == CACHE_VERSION
+                        and cached.get("sourceMtime") == src_mtime
                         and cached.get("id") == motion_id
                         and cached.get("binaryBytes") == bin_path.stat().st_size
                     ):
@@ -1536,10 +1689,8 @@ class MotionEngine:
         op_pack = self._combat_motion_packs.get(mid)
         if motion_id not in self._rows and not (op_pack and motion_id in op_pack["rows"]):
             raise KeyError(f"Motion not found: {motion_id}")
-        bin_path = self._active_cache_dir(mid) / f"{motion_id}.bin"
-        if not bin_path.is_file():
-            self.get_motion(motion_id, model_id=mid)
-        return bin_path
+        self.get_motion(motion_id, model_id=mid)
+        return self._active_cache_dir(mid) / f"{motion_id}.bin"
 
 
 class NativeExpressionEngine:
@@ -1768,7 +1919,11 @@ class NativeExpressionEngine:
                     add_t(name, "scale", s_unity)
 
             binary = b"".join(blocks)
-            bin_url = f"/api/expression-bin/{expr_id}" if is_default_model else f"/api/expression-bin/{expr_id}?model={mid}"
+            bin_url = (
+                f"/api/expression-bin/{expr_id}?v={CACHE_VERSION}"
+                if is_default_model
+                else f"/api/expression-bin/{expr_id}?model={mid}&v={CACHE_VERSION}"
+            )
             meta = {
                 "id": expr_id,
                 "modelId": mid,
@@ -1866,13 +2021,21 @@ class StudioHandler(BaseHTTPRequestHandler):
     def _send_error_json(self, status: int, message: str, head_only: bool = False) -> None:
         self._send_json({"error": message}, status=status, head_only=head_only)
 
-    def _serve_file(self, path: Path | None, force_mime: str | None = None, head_only: bool = False) -> None:
+    def _serve_file(
+        self,
+        path: Path | None,
+        force_mime: str | None = None,
+        head_only: bool = False,
+        cache_control: str | None = None,
+    ) -> None:
         if path is None or not path.is_file():
             self._send_error_json(HTTPStatus.NOT_FOUND, "Not found", head_only=head_only)
             return
         mime = force_mime or _guess_mime(path)
         ext = path.suffix.lower()
-        cache = "no-cache" if (ext in NO_CACHE_EXTS or path.name == "textures_manifest.json") else "public, max-age=86400"
+        cache = cache_control or (
+            "no-cache" if (ext in NO_CACHE_EXTS or path.name == "textures_manifest.json") else "public, max-age=86400"
+        )
         size = path.stat().st_size
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", mime)
@@ -1960,7 +2123,11 @@ class StudioHandler(BaseHTTPRequestHandler):
             cid = unquote(path[len("/api/combat/"):]).strip("/")
             profile = engine.get_combat_profile(cid)
             if profile is None:
-                self._send_json({"available": False, "id": cid}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
+                self._send_json(
+                    {"available": False, "id": cid, "builtin": cid == DEFAULT_MODEL_ID},
+                    status=HTTPStatus.OK,
+                    head_only=head_only,
+                )
                 return
             self._send_json({"available": True, **profile}, head_only=head_only)
             return
@@ -1968,7 +2135,7 @@ class StudioHandler(BaseHTTPRequestHandler):
         if path.startswith("/combat/"):
             rel = path[len("/combat/"):]
             target = _safe_resolve(COMBAT_DIR, rel)
-            self._serve_file(target, head_only=head_only)
+            self._serve_file(target, head_only=head_only, cache_control="no-cache")
             return
 
         # 1. Motion APIs
@@ -2005,7 +2172,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, f"Binary error: {exc}", head_only=head_only)
                 return
-            self._serve_file(bin_path, force_mime="application/octet-stream", head_only=head_only)
+            self._serve_file(bin_path, force_mime="application/octet-stream", head_only=head_only, cache_control="no-cache")
             return
 
         # 1.5 Native Expression APIs
@@ -2037,7 +2204,7 @@ class StudioHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 self._send_error_json(HTTPStatus.INTERNAL_SERVER_ERROR, f"Expression binary error: {exc}", head_only=head_only)
                 return
-            self._serve_file(bpath, force_mime="application/octet-stream", head_only=head_only)
+            self._serve_file(bpath, force_mime="application/octet-stream", head_only=head_only, cache_control="no-cache")
             return
 
         # 2. Fixed & multi-operator asset mounts (assets/ bundled -> cache/operators/ on-demand VFS)
