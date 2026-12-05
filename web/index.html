@@ -1,0 +1,869 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>祀 · Jsspsi Studio</title>
+  <link rel="icon" href="data:," />
+  <link rel="stylesheet" href="/style.css?v=52" />
+  <script type="importmap">
+  {"imports":{"three":"/vendor/three/build/three.module.js","three/addons/":"/vendor/three/examples/jsm/"}}
+  </script>
+</head>
+<body>
+  <!-- Full-Viewport 3D Stage -->
+  <div id="canvas-host" aria-label="3D Viewport"></div>
+
+  <!-- Loading Overlay -->
+  <div id="loading-overlay" class="loading-overlay" role="status" aria-live="polite">
+    <div class="loading-card">
+      <div class="loading-spinner" aria-hidden="true">
+        <span class="spinner-ring"></span>
+        <span class="spinner-glyph">祀</span>
+      </div>
+      <div class="loading-title">祀 · Jsspsi Studio</div>
+      <div id="loading-status" class="loading-status">正在初始化渲染器与模型资源...</div>
+      <div class="loading-bar-track">
+        <div id="loading-bar-fill" class="loading-bar-fill" style="width: 8%;"></div>
+      </div>
+      <div id="loading-error" class="loading-error hidden"></div>
+    </div>
+  </div>
+
+  <!-- Restore UI Floating Button (Visible only when HUD is hidden) -->
+  <button id="btn-restore-ui" class="floating-btn icon-btn restore-ui-btn" type="button" title="显示界面 (H)" aria-label="显示界面">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M9.88 9.88a3 3 0 1 0 4.24 4.24" />
+      <path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68" />
+      <path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61" />
+      <line x1="2" y1="2" x2="22" y2="22" />
+    </svg>
+  </button>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Main Floating Console HUD -->
+  <div id="hud" class="hud">
+
+    <!-- 1. Top-Left Home / Brand Button & LOL Map Walk HUD -->
+    <div class="hud-top-left">
+      <button id="btn-home" class="floating-btn icon-btn home-btn" type="button" data-i18n-title="homeTooltip" title="祀 · Jsspsi Studio（重置视角）" aria-label="祀 · Jsspsi Studio">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 10.5L12 3l9 7.5" />
+          <path d="M5 9.5V20a1 1 0 0 0 1 1h4v-6h4v6h4a1 1 0 0 0 1-1V9.5" />
+        </svg>
+        <span class="home-tooltip" data-i18n="brandTitle">祀 · Jsspsi Studio</span>
+      </button>
+
+      <div id="map-walk-hud" class="map-walk-hud floating-card hidden" role="region" aria-label="地图漫步模式">
+        <span class="map-walk-dot" aria-hidden="true"></span>
+        <span class="map-walk-title" data-i18n="mapWalkTitle">3D 俯视角漫步</span>
+        <span class="map-walk-hint" data-i18n="mapWalkHint">左键点地/按住跟随鼠标走位 · 方向键移动 · 右键/Shift疾跑 · A/Q/W/E/R 朝鼠标施法 · S 取消</span>
+        <div id="walk-stamina-wrap" class="walk-stamina-wrap" title="体力值（按住右键加速消耗）">
+          <span id="walk-stamina-label" class="walk-stamina-label" data-i18n="walkStamina">体力</span>
+          <div class="walk-stamina-track"><div id="walk-stamina-fill" class="walk-stamina-fill" style="width: 100%;"></div></div>
+          <span id="walk-stamina-val" class="walk-stamina-val">100%</span>
+        </div>
+        <button id="btn-walk-exit" class="map-walk-btn map-walk-exit" type="button" data-i18n="walkExit">退出 (M)</button>
+      </div>
+    </div>
+
+    <!-- Skill Aim Hint Pill (Desktop mouse cursor aim) -->
+    <div id="brawl-cancel-hint" class="brawl-cancel-hint hidden" aria-live="polite">
+      <span id="brawl-cancel-label">鼠标瞄准 · 松手/左键释放 · S / 右键取消</span>
+    </div>
+
+    <!-- Optional Top-Center Performance Stats Pill -->
+    <div id="stats-pill" class="stats-pill floating-card hidden" aria-label="Performance Stats">
+      <span class="stat-item"><span class="stat-key">FPS</span><strong id="stat-fps">--</strong></span>
+      <span class="stat-sep"></span>
+      <span class="stat-item"><span class="stat-key">DC</span><strong id="stat-draw">--</strong></span>
+      <span class="stat-sep"></span>
+      <span class="stat-item"><span class="stat-key">TRIS</span><strong id="stat-tris">--</strong></span>
+      <span class="stat-sep"></span>
+      <span class="stat-item"><span class="stat-key">TEX</span><strong id="stat-tex">--</strong></span>
+    </div>
+
+    <!-- 2. Top-Right Pill Toolbar -->
+    <div class="hud-top-right">
+      <button id="btn-hide-ui" class="floating-btn icon-btn" type="button" data-i18n-title="hideUiTooltip" title="隐藏界面 (H)" aria-label="隐藏界面">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+      </button>
+
+      <!-- Split Screenshot Button -->
+      <div class="split-pill floating-card" id="screenshot-pill">
+        <button id="btn-screenshot" class="split-btn split-main" type="button" data-i18n-title="screenshotTooltip" title="快速截图 (T)" aria-label="截图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" />
+            <circle cx="12" cy="13" r="3" />
+          </svg>
+        </button>
+        <span class="split-divider"></span>
+        <button id="btn-screenshot-menu" class="split-btn split-caret" type="button" data-i18n-title="screenshotOptionsTooltip" title="截图选项" aria-label="截图选项" aria-expanded="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+      </div>
+
+      <button id="btn-fullscreen" class="floating-btn icon-btn" type="button" data-i18n-title="fullscreenTooltip" title="全屏" aria-label="全屏">
+        <svg class="icon-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+          <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+          <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+          <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+        </svg>
+        <svg class="icon-compress hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M8 3v3a2 2 0 0 1-2 2H3" />
+          <path d="M21 8h-3a2 2 0 0 1-2-2V3" />
+          <path d="M3 16h3a2 2 0 0 1 2 2v3" />
+          <path d="M16 21v-3a2 2 0 0 1 2-2h3" />
+        </svg>
+      </button>
+
+      <button id="btn-theme" class="floating-btn icon-btn" type="button" data-i18n-title="themeTooltip" title="切换深浅色" aria-label="切换深浅色">
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+        </svg>
+        <svg class="icon-sun hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2" /><path d="M12 20v2" />
+          <path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" />
+          <path d="M2 12h2" /><path d="M20 12h2" />
+          <path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" />
+        </svg>
+      </button>
+
+      <button id="btn-lang" class="floating-btn pill-btn" type="button" data-i18n-title="langTooltip" title="切换语言 / Switch Language">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+          <path d="M2 12h20" />
+        </svg>
+        <span id="lang-label">简体中文</span>
+      </button>
+
+      <button id="btn-settings" class="floating-btn pill-btn" type="button" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+          <circle cx="12" cy="12" r="3" />
+        </svg>
+        <span data-i18n="settings">设置</span>
+      </button>
+    </div>
+
+    <!-- 3. Interactive 3D Orientation Gizmo -->
+    <div id="gizmo-wrap" class="gizmo-wrap">
+      <canvas id="gizmo-canvas" width="96" height="96" title="视角坐标轴"></canvas>
+    </div>
+
+    <!-- Screenshot Options Popover -->
+    <div id="popover-screenshot" class="popover floating-card popover-screenshot hidden" role="dialog" aria-label="截图选项">
+      <div class="popover-header">
+        <span class="popover-title" data-i18n="screenshotOptions">截图选项</span>
+        <button class="icon-close-btn" type="button" data-close-popover aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="popover-body">
+        <div class="field-group">
+          <div class="field-label" data-i18n="ssBackground">背景</div>
+          <div class="segmented" data-ss-group="background">
+            <button type="button" class="seg-btn active" data-value="default" data-i18n="ssDefault">默认</button>
+            <button type="button" class="seg-btn" data-value="transparent" data-i18n="ssTransparent">透明</button>
+          </div>
+        </div>
+        <div class="field-group">
+          <div class="field-label" data-i18n="ssSize">尺寸倍率</div>
+          <div class="segmented" data-ss-group="scale">
+            <button type="button" class="seg-btn active" data-value="1">1x</button>
+            <button type="button" class="seg-btn" data-value="2">2x</button>
+            <button type="button" class="seg-btn" data-value="4">4x</button>
+          </div>
+        </div>
+        <div class="field-group">
+          <div class="field-label" data-i18n="ssAspect">画幅比例</div>
+          <div class="segmented" data-ss-group="aspect">
+            <button type="button" class="seg-btn active" data-value="original" data-i18n="ssOriginal">原始</button>
+            <button type="button" class="seg-btn" data-value="1:1">1:1</button>
+            <button type="button" class="seg-btn" data-value="4:3">4:3</button>
+            <button type="button" class="seg-btn" data-value="16:9">16:9</button>
+          </div>
+        </div>
+        <button id="btn-screenshot-go" class="primary-action-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z" />
+            <circle cx="12" cy="13" r="3" />
+          </svg>
+          <span data-i18n="ssCaptureNow">立即截图 (T)</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Settings Popover (7 Sections) -->
+    <div id="popover-settings" class="popover floating-card popover-settings hidden" role="dialog" aria-label="设置">
+      <div class="popover-header sticky-header">
+        <span class="popover-title" data-i18n="settings">设置</span>
+        <button class="icon-close-btn" type="button" data-close-popover aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="settings-scroll">
+        <!-- Section 1: Shading -->
+        <section class="settings-section">
+          <h3 class="section-heading" data-i18n="secShading">着色</h3>
+          <label class="toggle-row"><span data-i18n="optShading">着色</span><input type="checkbox" class="switch" data-opt="shading" checked /></label>
+          <label class="toggle-row"><span data-i18n="optOutlines">描边</span><input type="checkbox" class="switch" data-opt="outlines" checked /></label>
+          <label class="toggle-row"><span data-i18n="optLitOutlines">受光描边</span><input type="checkbox" class="switch" data-opt="litOutlines" checked /></label>
+          <label class="toggle-row"><span data-i18n="optSurfaceDetail">表面细节 / 法线</span><input type="checkbox" class="switch" data-opt="surfaceDetail" checked /></label>
+          <label class="toggle-row"><span data-i18n="optHairShine">头发高光</span><input type="checkbox" class="switch" data-opt="hairShine" checked /></label>
+          <label class="toggle-row"><span data-i18n="optEyesThroughHair">透发眼神</span><input type="checkbox" class="switch" data-opt="eyesThroughHair" checked /></label>
+          <label class="toggle-row"><span data-i18n="optVividHighlights">鲜明高光</span><input type="checkbox" class="switch" data-opt="vividHighlights" checked /></label>
+          <label class="toggle-row"><span data-i18n="optGlow">自发光 / 高光</span><input type="checkbox" class="switch" data-opt="glow" checked /></label>
+          <label class="toggle-row"><span data-i18n="optClothIridescence">衣料虹彩</span><input type="checkbox" class="switch" data-opt="clothIridescence" checked /></label>
+          <label class="toggle-row"><span data-i18n="optVisualEffects">视觉特效</span><input type="checkbox" class="switch" data-opt="visualEffects" checked /></label>
+          <div class="slider-row">
+            <div class="slider-row-head">
+              <span data-i18n="optSkinLift">肤色提亮</span>
+              <span class="slider-val" id="val-skinLift">0%</span>
+            </div>
+            <input type="range" class="h-slider" data-opt-range="skinLift" min="0" max="100" step="1" value="0" />
+          </div>
+        </section>
+
+        <!-- Section 2: Lighting -->
+        <section class="settings-section">
+          <h3 class="section-heading" data-i18n="secLighting">光照</h3>
+          <label class="toggle-row"><span data-i18n="optShadows">阴影</span><input type="checkbox" class="switch" data-opt="shadows" checked /></label>
+          <label class="toggle-row"><span data-i18n="optHairEyeShadows">头发和眼睛阴影</span><input type="checkbox" class="switch" data-opt="hairEyeShadows" checked /></label>
+          <label class="toggle-row"><span data-i18n="optStationaryLight">固定光源</span><input type="checkbox" class="switch" data-opt="stationaryLight" /></label>
+          <label class="toggle-row"><span data-i18n="optRimLights">轮廓光</span><input type="checkbox" class="switch" data-opt="rimLights" /></label>
+          <label class="toggle-row"><span data-i18n="optFloorShadows">地面阴影</span><input type="checkbox" class="switch" data-opt="floorShadows" checked /></label>
+          <div class="slider-row">
+            <div class="slider-row-head">
+              <span data-i18n="optBrightness">亮度</span>
+              <span class="slider-val" id="val-brightness">2.00</span>
+            </div>
+            <input type="range" class="h-slider" data-opt-range="brightness" min="0.4" max="3.0" step="0.05" value="2.0" />
+          </div>
+          <div class="slider-row">
+            <div class="slider-row-head">
+              <span data-i18n="optLightAngle">光照角度</span>
+              <span class="slider-val" id="val-lightAngle">0°</span>
+            </div>
+            <input type="range" class="h-slider" data-opt-range="lightAngle" min="0" max="360" step="1" value="0" />
+          </div>
+        </section>
+
+        <!-- Section 2B: Cloth & Hair Physics -->
+        <section class="settings-section">
+          <h3 class="section-heading" data-i18n="secPhysics">物理</h3>
+          <label class="toggle-row"><span data-i18n="optClothPhysics">衣发物理 (MagicaCloth)</span><input type="checkbox" class="switch" data-opt="clothPhysics" checked /></label>
+          <div class="slider-row">
+            <div class="slider-row-head">
+              <span data-i18n="optWindStrength">微风强度</span>
+              <span class="slider-val" id="val-windStrength">12%</span>
+            </div>
+            <input type="range" class="h-slider" data-opt-range="windStrength" min="0" max="100" step="1" value="12" />
+          </div>
+        </section>
+
+        <!-- Section 3: Camera -->
+        <section class="settings-section">
+          <h3 class="section-heading" data-i18n="secCamera">相机</h3>
+          <label class="toggle-row"><span data-i18n="optShowOrbitPoint">显示旋转中心</span><input type="checkbox" class="switch" data-opt="showOrbitPoint" /></label>
+          <label class="toggle-row"><span data-i18n="optShowGizmo">视角坐标轴</span><input type="checkbox" class="switch" data-opt="showGizmo" checked /></label>
+          <label class="toggle-row"><span data-i18n="optShowRightSliders">相机与光照滑杆</span><input type="checkbox" class="switch" data-opt="showRightSliders" checked /></label>
+          <label class="toggle-row"><span data-i18n="optOrthographic">正交视图</span><input type="checkbox" class="switch" data-opt="orthographic" /></label>
+          <div class="slider-row">
+            <div class="slider-row-head">
+              <span data-i18n="optFov">视野 FOV</span>
+              <span class="slider-val" id="val-fov">20°</span>
+            </div>
+            <input type="range" class="h-slider" data-opt-range="fov" min="10" max="75" step="1" value="20" />
+          </div>
+        </section>
+
+        <!-- Section 4: Backdrop -->
+        <section class="settings-section">
+          <h3 class="section-heading" data-i18n="secBackdrop">背景</h3>
+          <div id="settings-bg-swatches" class="mini-swatch-grid"></div>
+          <div class="custom-color-row">
+            <span data-i18n="bgCustomColor">自定义颜色</span>
+            <label class="color-picker-chip">
+              <input id="settings-bg-color" type="color" value="#242936" />
+              <span id="settings-bg-hex">#242936</span>
+            </label>
+          </div>
+          <label class="toggle-row"><span data-i18n="optBackgroundGrid">背景网格</span><input type="checkbox" class="switch" data-opt="backgroundGrid" /></label>
+        </section>
+
+        <!-- Section 5: Playback -->
+        <section class="settings-section">
+          <h3 class="section-heading" data-i18n="secPlayback">播放</h3>
+          <label class="toggle-row"><span data-i18n="optShowPlaybackBar">显示播放条</span><input type="checkbox" class="switch" data-opt="showPlaybackBar" checked /></label>
+          <label class="toggle-row"><span data-i18n="optAutoplay">载入自动播放</span><input type="checkbox" class="switch" data-opt="autoplay" checked /></label>
+        </section>
+
+        <!-- Section 6: Antialiasing & Quality -->
+        <section class="settings-section">
+          <h3 class="section-heading" data-i18n="secQuality">抗锯齿与画质</h3>
+          <div class="field-group">
+            <div class="field-label" data-i18n="optAaMode">抗锯齿</div>
+            <div class="segmented" data-opt-seg="aaMode">
+              <button type="button" class="seg-btn" data-value="off" data-i18n="aaOff">关闭</button>
+              <button type="button" class="seg-btn active" data-value="msaa">MSAA</button>
+              <button type="button" class="seg-btn" data-value="fxaa">FXAA</button>
+            </div>
+          </div>
+          <div class="field-group">
+            <div class="field-label" data-i18n="optAnisotropy">纹理过滤</div>
+            <div class="segmented" data-opt-seg="anisotropy">
+              <button type="button" class="seg-btn" data-value="1">1x</button>
+              <button type="button" class="seg-btn" data-value="2">2x</button>
+              <button type="button" class="seg-btn" data-value="4">4x</button>
+              <button type="button" class="seg-btn active" data-value="8">8x</button>
+              <button type="button" class="seg-btn" data-value="16">16x</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Section 7: Other -->
+        <section class="settings-section">
+          <h3 class="section-heading" data-i18n="secOther">其他</h3>
+          <div class="field-group">
+            <div class="field-label" data-i18n="optRenderMode">渲染模式</div>
+            <div class="segmented" data-opt-seg="renderMode">
+              <button type="button" class="seg-btn active" data-value="shaded" data-i18n="modeShaded">着色</button>
+              <button type="button" class="seg-btn" data-value="clay" data-i18n="modeClay">白模</button>
+              <button type="button" class="seg-btn" data-value="wireframe" data-i18n="modeWireframe">线框</button>
+            </div>
+          </div>
+          <label class="toggle-row"><span data-i18n="optSkeleton">骨骼</span><input type="checkbox" class="switch" data-opt="skeleton" /></label>
+          <label class="toggle-row"><span data-i18n="optShowStats">性能统计</span><input type="checkbox" class="switch" data-opt="showStats" /></label>
+        </section>
+      </div>
+      <div class="popover-footer sticky-footer">
+        <button id="btn-reset-settings" class="secondary-action-btn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+          <span data-i18n="resetSettings">重置设置</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 4. Left Floating Drawer: Animations -->
+    <aside id="drawer-animations" class="drawer drawer-left floating-card hidden" aria-label="动画">
+      <div class="drawer-header">
+        <div class="drawer-title-row">
+          <span class="drawer-title" data-i18n="animations">动画</span>
+          <span id="motion-count-badge" class="count-badge">0</span>
+        </div>
+        <button class="icon-close-btn" type="button" data-close-drawer="animations" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="drawer-controls">
+        <div class="segmented" id="motion-tabs">
+          <button type="button" class="seg-btn active" data-tab="featured" data-i18n="tabFeatured">精选</button>
+          <button type="button" class="seg-btn" data-tab="all" data-i18n="tabAllMotions">全部动画</button>
+        </div>
+        <div class="search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+          </svg>
+          <input id="motion-search" type="search" data-i18n-placeholder="searchMotions" placeholder="搜索动画..." autocomplete="off" />
+          <button id="motion-search-clear" class="search-clear hidden" type="button" aria-label="清除搜索">×</button>
+        </div>
+      </div>
+      <div id="motion-list" class="drawer-scroll">
+        <div class="empty-state" data-i18n="loadingMotions">正在加载动画列表...</div>
+      </div>
+    </aside>
+
+    <!-- 4.5 Left Floating Drawer: Models & Full VFS Catalog -->
+    <aside id="drawer-models" class="drawer drawer-left floating-card hidden" aria-label="资产目录">
+      <div class="drawer-header">
+        <div class="drawer-title-row">
+          <span class="drawer-title" data-i18n="models">资产目录</span>
+          <span id="model-count-badge" class="count-badge">0</span>
+        </div>
+        <button class="icon-close-btn" type="button" data-close-drawer="models" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="drawer-controls">
+        <div class="segmented" id="model-drawer-tabs">
+          <button type="button" class="seg-btn active" data-tab="catalog" data-i18n="tabCatalog">目录浏览</button>
+          <button type="button" class="seg-btn" data-tab="tree" data-i18n="tabResourceTree">当前资源树</button>
+        </div>
+        <div id="catalog-category-pills" class="catalog-pills" aria-label="资产分类"></div>
+        <div id="model-search-wrap" class="search-box">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+          </svg>
+          <input id="model-search" type="search" data-i18n-placeholder="searchModels" placeholder="搜索 9 大类资产 (名称 / ID)..." autocomplete="off" />
+          <button id="model-search-clear" class="search-clear hidden" type="button" aria-label="清除搜索">×</button>
+        </div>
+      </div>
+      <div id="model-list" class="drawer-scroll">
+        <div class="empty-state" data-i18n="loadingModels">正在加载资产目录...</div>
+      </div>
+      <div id="model-resource-tree" class="drawer-scroll hidden"></div>
+    </aside>
+
+    <!-- 5. Right Floating Drawer: Expressions -->
+    <aside id="drawer-expressions" class="drawer drawer-right floating-card hidden" aria-label="表情">
+      <div class="drawer-header">
+        <div class="drawer-title-row">
+          <span class="drawer-title" data-i18n="expressions">表情</span>
+        </div>
+        <div class="drawer-header-actions">
+          <button id="btn-reset-morphs" class="text-pill-btn" type="button" data-i18n="reset">重置</button>
+          <button class="icon-close-btn" type="button" data-close-drawer="expressions" aria-label="关闭">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="drawer-controls">
+        <div class="segmented" id="expression-tabs">
+          <button type="button" class="seg-btn active" data-tab="presets" data-i18n="tabFeaturedExpressions">精选表情</button>
+          <button type="button" class="seg-btn" data-tab="morphs" id="tab-all-morphs-btn">全部表情 (103)</button>
+        </div>
+        <div id="morph-search-wrap" class="search-box hidden">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" />
+          </svg>
+          <input id="morph-search" type="search" data-i18n-placeholder="searchExpressions" placeholder="搜索表情..." autocomplete="off" />
+          <button id="morph-search-clear" class="search-clear hidden" type="button" aria-label="清除搜索">×</button>
+        </div>
+      </div>
+      <div id="expression-presets-list" class="drawer-scroll"></div>
+      <div id="morph-sliders-list" class="drawer-scroll hidden"></div>
+    </aside>
+
+    <!-- 6A. Bottom Popover: Camera Presets -->
+    <div id="popover-camera" class="popover floating-card popover-bottom popover-camera hidden" role="dialog" aria-label="机位预设">
+      <div class="popover-header">
+        <span class="popover-title" data-i18n="cameraPresets">机位预设</span>
+        <button class="icon-close-btn" type="button" data-close-popover aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="popover-body">
+        <div id="camera-preset-grid" class="camera-preset-grid"></div>
+        <div class="popover-divider"></div>
+        <div class="field-group compact">
+          <div class="field-label" data-i18n="quickViewMode">渲染模式</div>
+          <div class="segmented" data-opt-seg="renderMode">
+            <button type="button" class="seg-btn active" data-value="shaded" data-i18n="modeShaded">着色</button>
+            <button type="button" class="seg-btn" data-value="clay" data-i18n="modeClay">白模</button>
+            <button type="button" class="seg-btn" data-value="wireframe" data-i18n="modeWireframe">线框</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6B. Bottom Popover: Backgrounds -->
+    <div id="popover-backgrounds" class="popover floating-card popover-bottom popover-backgrounds hidden" role="dialog" aria-label="背景">
+      <div class="popover-header">
+        <span class="popover-title" data-i18n="backgrounds">背景</span>
+        <button class="icon-close-btn" type="button" data-close-popover aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="popover-body">
+        <div id="bg-swatch-grid" class="bg-swatch-grid"></div>
+      </div>
+    </div>
+
+    <!-- 7. Bottom Floating Console (Playback Bar + 12-Button Dock) -->
+    <div id="bottom-console" class="bottom-console">
+      <!-- Upper Row: Playback Bar with Collapse Chevron Tab -->
+      <div id="playback-wrap" class="playback-wrap">
+        <button id="btn-toggle-playback-bar" class="playback-collapse-tab" type="button" data-i18n-title="togglePlaybackBar" title="折叠 / 展开播放条" aria-label="折叠或展开播放条">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+
+        <div id="playback-bar" class="playback-bar floating-card">
+          <div class="playback-controls">
+            <button id="btn-prev-frame" class="pb-icon-btn" type="button" data-i18n-title="prevFrame" title="上一帧 (←)" aria-label="上一帧">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m15 18-6-6 6-6" />
+              </svg>
+            </button>
+            <button id="btn-play-pause" class="pb-icon-btn pb-play-btn" type="button" data-i18n-title="playPause" title="播放 / 暂停 (Space)" aria-label="播放或暂停">
+              <svg class="icon-pause" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="6" y="4" width="4" height="16" rx="1.2" />
+                <rect x="14" y="4" width="4" height="16" rx="1.2" />
+              </svg>
+              <svg class="icon-play hidden" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6.5 4.8a1 1 0 0 1 1.52-.85l11.2 7.2a1 1 0 0 1 0 1.7l-11.2 7.2A1 1 0 0 1 6.5 19.2V4.8Z" />
+              </svg>
+            </button>
+            <button id="btn-next-frame" class="pb-icon-btn" type="button" data-i18n-title="nextFrame" title="下一帧 (→)" aria-label="下一帧">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m9 18 6-6-6-6" />
+              </svg>
+            </button>
+            <button id="btn-speed" class="pb-speed-btn" type="button" data-i18n-title="playbackSpeed" title="播放速度">1x</button>
+            <button id="btn-loop" class="pb-icon-btn active" type="button" data-i18n-title="loopToggle" title="循环播放" aria-label="循环播放">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m17 2 4 4-4 4" />
+                <path d="M3 11v-1a4 4 0 0 1 4-4h14" />
+                <path d="m7 22-4-4 4-4" />
+                <path d="M21 13v1a4 4 0 0 1-4 4H3" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="playback-scrubber">
+            <input id="playback-slider" class="pb-range" type="range" min="0" max="1000" step="1" value="0" aria-label="时间轴进度" />
+          </div>
+
+          <div class="playback-meta">
+            <span id="pb-timecode" class="pb-timecode">0:00.0 / 0:00.0</span>
+            <span id="pb-frame" class="pb-frame-badge">0f</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Lower Row: 12-Button Studio Dock -->
+      <nav id="studio-dock" class="studio-dock floating-card" aria-label="Studio Controls">
+        <button id="dock-animations" class="dock-btn" type="button" data-dock="animations">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20.2 6 3 11l-.9-2.4c-.3-1.1.3-2.2 1.3-2.5l13.5-4c1.1-.3 2.2.3 2.5 1.3Z" />
+            <path d="m6.2 5.3 3.1 3.9" /><path d="m12.4 3.4 3.1 4" />
+            <path d="M3 11h18v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+          </svg>
+          <span data-i18n="dockAnimations">动画</span>
+        </button>
+
+        <button id="dock-models" class="dock-btn" type="button" data-dock="models">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+            <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+            <line x1="12" y1="22.08" x2="12" y2="12" />
+          </svg>
+          <span data-i18n="dockModels">模型</span>
+        </button>
+
+        <button id="dock-camera" class="dock-btn" type="button" data-dock="camera">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5" />
+            <rect x="2" y="6" width="14" height="12" rx="2" />
+          </svg>
+          <span data-i18n="dockCamera">机位</span>
+        </button>
+
+        <button id="dock-mapWalk" class="dock-btn" type="button" data-dock="mapWalk">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="3 11 22 2 13 21 11 13 3 11" />
+          </svg>
+          <span data-i18n="dockMapWalk">地图漫步</span>
+        </button>
+
+        <button id="dock-backgrounds" class="dock-btn" type="button" data-dock="backgrounds">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="18" height="18" x="3" y="3" rx="2" ry="2" />
+            <circle cx="9" cy="9" r="2" />
+            <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" />
+          </svg>
+          <span data-i18n="dockBackgrounds">背景</span>
+        </button>
+
+        <button id="dock-rendermode" class="dock-btn" type="button" data-dock="rendermode">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+            <path d="m3.3 7 8.7 5 8.7-5" />
+            <path d="M12 22V12" />
+          </svg>
+          <span id="dock-rendermode-label" data-i18n="dockRenderMode">白模/线框</span>
+        </button>
+
+        <button id="dock-expressions" class="dock-btn" type="button" data-dock="expressions">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10" />
+            <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+            <line x1="9" y1="9" x2="9.01" y2="9" stroke-width="2.4" />
+            <line x1="15" y1="9" x2="15.01" y2="9" stroke-width="2.4" />
+          </svg>
+          <span data-i18n="dockExpressions">表情</span>
+        </button>
+
+        <button id="dock-shading" class="dock-btn active" type="button" data-dock-opt="shading">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m9.06 11.9 8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08" />
+            <path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z" />
+          </svg>
+          <span data-i18n="dockShading">着色</span>
+        </button>
+
+        <button id="dock-rimLights" class="dock-btn" type="button" data-dock-opt="rimLights">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" />
+            <path d="M9 18h6" /><path d="M10 22h4" />
+          </svg>
+          <span data-i18n="dockRimLights">轮廓光</span>
+        </button>
+
+        <button id="dock-shadows" class="dock-btn active" type="button" data-dock-opt="shadows">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="9" r="5" />
+            <path d="M5 19c1.8-1.4 4.3-2 7-2s5.2.6 7 2" />
+          </svg>
+          <span data-i18n="dockShadows">阴影</span>
+        </button>
+
+        <button id="dock-visualEffects" class="dock-btn active" type="button" data-dock-opt="visualEffects">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
+          </svg>
+          <span data-i18n="dockVisualEffects">视觉特效</span>
+        </button>
+
+        <button id="dock-outlines" class="dock-btn active" type="button" data-dock-opt="outlines">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 19 19 12 22 15 15 22 12 19Z" />
+            <path d="m18 13-1.5-7.5L2 2l3.5 14.5L13 18l5-5Z" />
+            <path d="m2 2 7.586 7.586" />
+            <circle cx="11" cy="11" r="2" />
+          </svg>
+          <span data-i18n="dockOutlines">描边</span>
+        </button>
+
+        <button id="dock-lockCamera" class="dock-btn" type="button" data-dock-opt="lockCamera">
+          <svg class="icon-unlocked" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+            <path d="M7 11V7a5 5 0 0 1 9.9-1" />
+          </svg>
+          <svg class="icon-locked hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="18" height="11" x="3" y="11" rx="2" ry="2" />
+            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+          </svg>
+          <span data-i18n="dockLockCamera">锁定镜头</span>
+        </button>
+
+        <button id="dock-resetView" class="dock-btn" type="button" data-dock="resetView">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+          </svg>
+          <span data-i18n="dockResetView">重置视角</span>
+        </button>
+      </nav>
+
+      <!-- LoL + Brawl Stars Skill Kit Bar (visible in Map Walk mode) -->
+      <div id="walk-skill-dock" class="walk-skill-dock floating-card hidden" role="toolbar" aria-label="技能组与连招栏">
+        <button class="skill-slot" type="button" data-skill="attack" id="skill-btn-attack" title="普攻连段 (A / J)：点击自动锁定或拖拽方向连续5段重剑斩">
+          <span class="skill-key">A</span>
+          <svg class="skill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14.5 17.5 3 6V3h3l11.5 11.5" />
+            <path d="M13 19l6-6" />
+            <path d="M16 16l4 4" />
+            <path d="M19 21l2-2" />
+          </svg>
+          <span class="skill-name" data-i18n="skillAutoName">普攻</span>
+          <span class="skill-badge" id="skill-badge-attack">1/5</span>
+          <span class="skill-cd-mask"></span>
+          <span class="skill-cd-text" id="skill-cd-attack"></span>
+        </button>
+
+        <div class="skill-divider"></div>
+
+        <button class="skill-slot" type="button" data-skill="q" id="skill-btn-q" title="战技 Q (河山共影)：三段连携召唤墨影灵体，二段蓄势冲击，三段墨莲终焉爆裂">
+          <span class="skill-key">Q</span>
+          <img id="skill-icon-q" class="skill-icon-img" src="/textures/vfx_jsspsi/icons/icon_skill_jsspsi_01.png" alt="断锋" draggable="false" />
+          <span class="skill-name" data-i18n="skillQName">断锋</span>
+          <span class="skill-badge" id="skill-badge-q">1/3</span>
+          <span class="skill-cd-mask"></span>
+          <span class="skill-cd-text" id="skill-cd-q"></span>
+        </button>
+
+        <button class="skill-slot" type="button" data-skill="w" id="skill-btn-w" title="连携技 W (霜墨连携)：跃起双段旋斩并触发地面冲击波">
+          <span class="skill-key">W</span>
+          <img id="skill-icon-w" class="skill-icon-img" src="/textures/vfx_jsspsi/icons/icon_combo_skill_jsspsi_01.png" alt="连携" draggable="false" />
+          <span class="skill-name" data-i18n="skillWName">连携</span>
+          <span class="skill-badge hidden" id="skill-badge-w"></span>
+          <span class="skill-cd-mask"></span>
+          <span class="skill-cd-text" id="skill-cd-w"></span>
+        </button>
+
+        <button class="skill-slot" type="button" data-skill="e" id="skill-btn-e" title="突进 E / Space (霜影突进)：朝瞄准方向快速突进闪避">
+          <span class="skill-key">E</span>
+          <svg class="skill-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
+          </svg>
+          <span class="skill-name" data-i18n="skillEName">突进</span>
+          <span class="skill-badge hidden" id="skill-badge-e"></span>
+          <span class="skill-cd-mask"></span>
+          <span class="skill-cd-text" id="skill-cd-e"></span>
+        </button>
+
+        <button class="skill-slot skill-slot-ult" type="button" data-skill="r" id="skill-btn-r" title="终结技 R (极昼霜澜)：按住拖动瞄准 4m 冰霜结界落点，松手释放终焉爆裂">
+          <span class="skill-key">R</span>
+          <img id="skill-icon-r" class="skill-icon-img" src="/textures/vfx_jsspsi/icons/icon_ultimate_skill_jsspsi_01.png" alt="终结技" draggable="false" />
+          <span class="skill-name" data-i18n="skillRName">终结技</span>
+          <span class="skill-badge hidden" id="skill-badge-r"></span>
+          <span class="skill-cd-mask"></span>
+          <span class="skill-cd-text" id="skill-cd-r"></span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 8. Bottom-Left Utility Pill -->
+    <div class="hud-bottom-left floating-card">
+      <button id="btn-shortcuts" class="util-btn" type="button" data-i18n-title="shortcutsTitle" title="快捷键说明" aria-label="快捷键说明">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+          <path d="M12 17h.01" />
+        </svg>
+      </button>
+      <button id="btn-about" class="util-btn" type="button" data-i18n-title="aboutTitle" title="关于 / 管线信息" aria-label="关于与管线信息">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10" />
+          <path d="M12 16v-4" />
+          <path d="M12 8h.01" />
+        </svg>
+      </button>
+    </div>
+
+    <!-- 9. Bottom-Right Dual Vertical Pill Sliders -->
+    <div id="right-sliders" class="right-sliders">
+      <!-- Column 1: Stationary Light + Light Angle -->
+      <div class="v-slider-col">
+        <button id="btn-stationary-light" class="floating-btn v-top-btn" type="button" data-i18n-title="optStationaryLight" title="固定光源" aria-label="固定光源">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5" />
+            <path d="M9 18h6" /><path d="M10 22h4" />
+          </svg>
+        </button>
+        <div class="v-pill floating-card">
+          <span class="v-pill-icon" data-i18n-title="optLightAngle" title="光照角度">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v2" /><path d="M12 20v2" />
+              <path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" />
+              <path d="M2 12h2" /><path d="M20 12h2" />
+              <path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" />
+            </svg>
+          </span>
+          <div id="vtrack-light" class="v-track-wrap" role="slider" tabindex="0" aria-label="光照角度" aria-valuemin="0" aria-valuemax="360" aria-valuenow="0">
+            <div class="v-track">
+              <div id="vfill-light" class="v-fill"></div>
+              <div id="vthumb-light" class="v-thumb"></div>
+            </div>
+          </div>
+          <button id="vreadout-light" class="v-readout" type="button" data-i18n-title="clickResetLight" title="点击重置光照角度">0°</button>
+        </div>
+      </div>
+
+      <!-- Column 2: Orthographic + FOV -->
+      <div class="v-slider-col">
+        <button id="btn-orthographic" class="floating-btn v-top-btn" type="button" data-i18n-title="optOrthographic" title="正交视图" aria-label="正交视图">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
+            <path d="m3.3 7 8.7 5 8.7-5" />
+            <path d="M12 22V12" />
+          </svg>
+        </button>
+        <div id="vpill-fov" class="v-pill floating-card">
+          <span class="v-pill-badge">FOV</span>
+          <div id="vtrack-fov" class="v-track-wrap" role="slider" tabindex="0" aria-label="视野 FOV" aria-valuemin="10" aria-valuemax="75" aria-valuenow="20">
+            <div class="v-track">
+              <div id="vfill-fov" class="v-fill"></div>
+              <div id="vthumb-fov" class="v-thumb"></div>
+            </div>
+          </div>
+          <button id="vreadout-fov" class="v-readout" type="button" data-i18n-title="clickResetFov" title="点击重置视野为 20°">20°</button>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /#hud -->
+
+  <!-- Modal Backdrop -->
+  <div id="modal-backdrop" class="modal-backdrop hidden">
+    <!-- Shortcuts Modal -->
+    <div id="modal-shortcuts" class="modal-card floating-card hidden" role="dialog" aria-modal="true" aria-label="快捷键">
+      <div class="modal-header">
+        <span class="modal-title" data-i18n="shortcutsTitle">快捷键说明</span>
+        <button class="icon-close-btn" type="button" data-close-modal aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body shortcuts-grid">
+        <div class="shortcut-row"><span data-i18n="scOrbit">旋转视角</span><kbd data-i18n="scLeftDrag">左键拖拽</kbd></div>
+        <div class="shortcut-row"><span data-i18n="scPan">平移视角</span><kbd data-i18n="scRightDrag">右键 / Shift+拖拽</kbd></div>
+        <div class="shortcut-row"><span data-i18n="scZoom">缩放视角</span><kbd data-i18n="scWheel">滚轮</kbd></div>
+        <div class="shortcut-row"><span data-i18n="scPlayPause">播放 / 暂停</span><kbd>Space</kbd></div>
+        <div class="shortcut-row"><span data-i18n="scStepFrames">上一帧 / 下一帧</span><span><kbd>←</kbd> <kbd>→</kbd></span></div>
+        <div class="shortcut-row"><span data-i18n="scHideUi">隐藏 / 显示界面</span><kbd>H</kbd></div>
+        <div class="shortcut-row"><span data-i18n="scScreenshot">快速截图</span><kbd>T</kbd></div>
+        <div class="shortcut-row"><span data-i18n="scResetView">重置视角</span><kbd>R</kbd></div>
+        <div class="shortcut-row"><span data-i18n="scWireframe">切换着色 / 白模 / 线框</span><kbd>W</kbd></div>
+        <div class="shortcut-row"><span data-i18n="scMapWalk">LOL 俯瞰漫步模式</span><kbd>M</kbd></div>
+        <div class="shortcut-row"><span data-i18n="scClose">关闭面板 / 弹窗</span><kbd>Esc</kbd></div>
+      </div>
+    </div>
+
+    <!-- About / Pipeline Info Modal -->
+    <div id="modal-about" class="modal-card floating-card hidden" role="dialog" aria-modal="true" aria-label="关于与管线信息">
+      <div class="modal-header">
+        <div class="about-title-block">
+          <span class="modal-title">祀 · Jsspsi Studio</span>
+          <span id="about-subtitle" class="about-subtitle" data-i18n="aboutSubtitle">chr_0036_jsspsi 本地离线 3D 展示台</span>
+        </div>
+        <button class="icon-close-btn" type="button" data-close-modal aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="pipeline-stats-grid">
+          <div class="pstat-card">
+            <span class="pstat-label" data-i18n="statVertices">顶点数</span>
+            <strong id="about-vertices" class="pstat-value">—</strong>
+          </div>
+          <div class="pstat-card">
+            <span class="pstat-label" data-i18n="statTriangles">三角面</span>
+            <strong id="about-triangles" class="pstat-value">—</strong>
+          </div>
+          <div class="pstat-card">
+            <span class="pstat-label" data-i18n="statMotions">原生动画</span>
+            <strong id="about-motions" class="pstat-value">488</strong>
+          </div>
+          <div class="pstat-card">
+            <span class="pstat-label" data-i18n="statMorphs">原生表情</span>
+            <strong id="about-morphs" class="pstat-value">103</strong>
+          </div>
+        </div>
+        <div class="about-meta-box">
+          <div class="about-meta-row">
+            <span class="about-meta-key" data-i18n="metaAsset">角色资产</span>
+            <span id="about-asset-name" class="about-meta-val mono">chr_0036_jsspsi_uimodel.glb (Game Native)</span>
+          </div>
+          <div class="about-meta-row">
+            <span class="about-meta-key" data-i18n="metaMaps">原生贴图通道</span>
+            <span id="about-maps" class="about-meta-val" data-i18n="metaMapsDefault">Diffuse / Normal / PBR-M / _RD / _RS / Hair / Face / VFX</span>
+          </div>
+          <div class="about-meta-row">
+            <span class="about-meta-key" data-i18n="metaPipeline">渲染管线</span>
+            <span class="about-meta-val" data-i18n="metaPipelineDesc">Three.js 原生管线 · HGRP/CharacterNPR · MagicaBoneCloth 12 组物理 · 原生骨骼表情</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/app.js?v=52"></script>
+</body>
+</html>

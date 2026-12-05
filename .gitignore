@@ -1,0 +1,17 @@
+# Python & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+
+# Extracted Endfield game assets & generated runtime caches (not included in repo)
+assets/
+cache/
+scratch/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.tmp
+*.log
