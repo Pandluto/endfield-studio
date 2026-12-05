@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 import re
 import struct
 import sys
@@ -16,7 +17,7 @@ import zlib
 from collections import deque
 from pathlib import Path
 
-ENDFIELD_TOOL_DIR = Path(r"D:\Mywork\终末地特效解包")
+ENDFIELD_TOOL_DIR = Path(os.environ.get("ENDFIELD_TOOL_DIR", r"D:\Mywork\终末地特效解包"))
 STUDIO_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(ENDFIELD_TOOL_DIR))
 sys.path.insert(0, str(STUDIO_DIR))
@@ -30,8 +31,8 @@ import game_files
 from decode_endfield_vfs import decode_bundle
 from export_native_uimodel import unpack_unity_mesh
 
-CFG_CACHE_DIR = ENDFIELD_TOOL_DIR / "角色配置缓存" / "887923b9e56e132f2570a25e8c2cf5e971508736"
-GAME_DIR = Path(r"D:\Program Files\Hypergryph Launcher\games\Arknights Endfield\Endfield_Data")
+CFG_CACHE_DIR = Path(os.environ.get("ENDFIELD_CFG_CACHE_DIR", str(ENDFIELD_TOOL_DIR / "角色配置缓存" / "887923b9e56e132f2570a25e8c2cf5e971508736")))
+GAME_DIR = Path(os.environ.get("ENDFIELD_GAME_DIR", r"D:\Program Files\Hypergryph Launcher\games\Arknights Endfield\Endfield_Data"))
 OUT_DIR = STUDIO_DIR / "assets" / "textures" / "vfx_jsspsi"
 
 FLOAT_TEX_FORMATS = {
@@ -156,6 +157,7 @@ SKILL_ICON_NAMES = {
 MOUNT_POINT_MAP = {
     0: "root",
     52: "target",
+    62: "wep_L",
     63: "wep_R",
     84: "wep_L",
     152: "dragon_body",
@@ -524,15 +526,13 @@ def extract_engine_spec(game, manifest) -> dict:
     return {"controller": ctrl_info, "skills": skills_spec, "icons": SKILL_ICON_NAMES}
 
 
-def main() -> int:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    tex_dir = OUT_DIR / "tex"
-    mesh_dir = OUT_DIR / "meshes"
+def export_vfx_prefabs(game, manifest, out_dir: Path, prefab_names: list[str]) -> tuple[dict, dict, dict, dict]:
+    """Extract Unity ParticleSystem / MeshRenderer / LineRenderer prefabs, textures, and meshes."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tex_dir = out_dir / "tex"
+    mesh_dir = out_dir / "meshes"
     tex_dir.mkdir(exist_ok=True)
     mesh_dir.mkdir(exist_ok=True)
-
-    game = game_files.Game(GAME_DIR)
-    manifest = game.manifest()
 
     by_stem = {}
     for a in manifest.scan():
@@ -615,7 +615,7 @@ def main() -> int:
         except Exception:
             return None
 
-    for stem in TARGET_PREFABS:
+    for stem in prefab_names:
         entry = by_stem.get(stem.lower())
         if not entry:
             print(f"[SKIP] not found in VFS: {stem}")
@@ -1011,6 +1011,13 @@ def main() -> int:
         prefabs_out[stem.lower()] = prefab_entry
         print(f"Exported VFX {stem}: nodes={len(nodes)} emitters={len(emitters)} animTracks={len(prefab_anim['tracks']) if prefab_anim else 0}")
 
+    return prefabs_out, tex_meta, tex_saved, mesh_saved
+
+
+def main() -> int:
+    game = game_files.Game(GAME_DIR)
+    manifest = game.manifest()
+    prefabs_out, tex_meta, tex_saved, mesh_saved = export_vfx_prefabs(game, manifest, OUT_DIR, TARGET_PREFABS)
     engine_spec = extract_engine_spec(game, manifest)
     pack = {
         "version": 2,

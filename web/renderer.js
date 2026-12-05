@@ -3,8 +3,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MagicaClothSolver } from './magicacloth.js';
-import { TopDown3CController, dampScalar } from './controller_3c.js?v=52';
-import { EndfieldVfxEngine } from './endfield_vfx.js?v=52';
+import { TopDown3CController, dampScalar } from './controller_3c.js?v=53';
+import { EndfieldVfxEngine } from './endfield_vfx.js?v=53';
 import {
   WarfarinShadowRig,
   WarfarinSceneDepthRig,
@@ -554,6 +554,19 @@ export class JsspsiStudioRenderer {
       lastCursorY: null,
       cursorValid: false,
       lastHudNotifyMs: 0,
+    };
+    this.combatProfile = null;
+    this.weaponSpec = {
+      mode: 'telekinetic',
+      showOnlyInCombat: false,
+      mainBone: 'wep_R',
+      offhandBone: 'wep_L',
+      mainScale: 1.0,
+      offhandScale: 1.15,
+      mainPos: [0, 0, 0],
+      offhandPos: [0, -0.09, 0],
+      mainRot: [0, 0, 0],
+      offhandRot: [-Math.PI / 2, 0, 0],
     };
 
     this.dummyTex = createDummyTexture(255, 255, 255, 255);
@@ -3124,7 +3137,9 @@ export class JsspsiStudioRenderer {
         activeSkill: mw.skillState ? mw.skillState.skillId : null,
         activeStage: mw.skillState ? mw.skillState.stageIndex : 0,
         comboStep: mw.comboStep || 0,
+        comboMax: this.combatProfile?.skills?.attack?.stages?.length || 5,
         qComboStep: mw.qComboStep || 0,
+        qMaxStages: this.combatProfile?.skills?.q?.stages?.length || 3,
         qStage: ((mw.qRecastTimer || 0) > 0 ? (mw.qComboStep || 0) : 0) + 1,
         qRecast: (mw.qRecastTimer || 0) > 0 && (mw.qComboStep || 0) > 0,
         qRecastLeft: Number((mw.qRecastTimer || 0).toFixed(2)),
@@ -3135,7 +3150,13 @@ export class JsspsiStudioRenderer {
           e: Number((mw.cooldowns.e || 0).toFixed(2)),
           r: Number((mw.cooldowns.r || 0).toFixed(2)),
         },
-        maxCooldowns: { attack: 0.35, q: 5.5, w: 8.5, e: 4.0, r: 16.0 },
+        maxCooldowns: {
+          attack: this.combatProfile?.skills?.attack?.stages?.[0]?.cd || 0.35,
+          q: this.combatProfile?.skills?.q?.cd || 5.5,
+          w: this.combatProfile?.skills?.w?.cd || 8.5,
+          e: this.combatProfile?.skills?.e?.cd || 4.0,
+          r: this.combatProfile?.skills?.r?.cd || 16.0,
+        },
         aim: mw.aimState ? {
           skillId: mw.aimState.skillId,
           aimType: mw.aimState.aimType,
@@ -3787,33 +3808,93 @@ export class JsspsiStudioRenderer {
     }
   }
 
+  async setCombatProfile(profile = null) {
+    this.combatProfile = profile || null;
+    if (profile && profile.weaponMode === 'hand') {
+      const mCfg = profile.weapons?.main || {};
+      const oCfg = profile.weapons?.offhand || {};
+      this.weaponSpec = {
+        mode: 'hand',
+        showOnlyInCombat: Boolean(profile.showOnlyInCombat),
+        mainBone: mCfg.bone || 'wep_R',
+        offhandBone: oCfg.bone || 'wep_L',
+        mainScale: mCfg.scale ?? 1.0,
+        offhandScale: oCfg.scale ?? 1.0,
+        mainPos: mCfg.pos || [0, 0, 0],
+        offhandPos: oCfg.pos || [0, 0, 0],
+        mainRot: mCfg.rot || [0, 0, 0],
+        offhandRot: oCfg.rot || [0, 0, 0],
+      };
+    } else {
+      this.weaponSpec = {
+        mode: 'telekinetic',
+        showOnlyInCombat: false,
+        mainBone: 'wep_R',
+        offhandBone: 'wep_L',
+        mainScale: 1.0,
+        offhandScale: 1.15,
+        mainPos: [0, 0, 0],
+        offhandPos: [0, -0.09, 0],
+        mainRot: [0, 0, 0],
+        offhandRot: [-Math.PI / 2, 0, 0],
+      };
+    }
+    if (!profile?.summons && profile?.id && profile.id !== 'chr_0036_jsspsi') {
+      this._despawnQPhantom();
+      this._despawnInklongSlot('wSummon');
+      this._despawnInklongSlot('rSummon');
+      this._despawnAyaoCompanion();
+    }
+    const wantVfxUrl = profile?.vfxBaseUrl || '/textures/vfx_jsspsi';
+    if (this.endfieldVfx && this.endfieldVfx.baseUrl !== wantVfxUrl) {
+      const pack = await this.endfieldVfx.setBaseUrl(wantVfxUrl);
+      if (pack?.engine?.controller) {
+        this.controller3c?.configureEngine?.(pack.engine.controller);
+      }
+    }
+    this._attachWeaponToRig();
+  }
+
+  clearWeaponModels() {
+    if (this.weaponMount?.parent) this.weaponMount.parent.remove(this.weaponMount);
+    if (this.brushMount?.parent) this.brushMount.parent.remove(this.brushMount);
+    this.weaponMount = null;
+    this.brushMount = null;
+    this.weaponCurrentParent = null;
+  }
+
   async loadWeaponModel(swordUrl, brushUrl = '/models/jsspsi_inkbrush.glb') {
     try {
       this._loadCombatVfxTextures();
       const loader = new GLTFLoader();
       const [swordGltf, brushGltf] = await Promise.all([
-        loader.loadAsync(swordUrl),
+        swordUrl ? loader.loadAsync(swordUrl).catch(() => null) : Promise.resolve(null),
         brushUrl ? loader.loadAsync(brushUrl).catch(() => null) : Promise.resolve(null),
       ]);
       if (this.disposed) return false;
 
-      const mount = new THREE.Group();
-      mount.name = 'jsspsi_weapon_mount';
-      swordGltf.scene.traverse((obj) => {
-        if (obj.isMesh) {
-          obj.castShadow = true;
-          obj.receiveShadow = false;
-          obj.frustumCulled = false;
-        }
-      });
-      mount.add(swordGltf.scene);
       if (this.weaponMount?.parent) this.weaponMount.parent.remove(this.weaponMount);
-      this.weaponMount = mount;
+      this.weaponMount = null;
       this.weaponCurrentParent = null;
+      if (swordGltf?.scene) {
+        const mount = new THREE.Group();
+        mount.name = 'operator_main_weapon_mount';
+        swordGltf.scene.traverse((obj) => {
+          if (obj.isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = false;
+            obj.frustumCulled = false;
+          }
+        });
+        mount.add(swordGltf.scene);
+        this.weaponMount = mount;
+      }
 
-      if (brushGltf) {
+      if (this.brushMount?.parent) this.brushMount.parent.remove(this.brushMount);
+      this.brushMount = null;
+      if (brushGltf?.scene) {
         const bMount = new THREE.Group();
-        bMount.name = 'jsspsi_inkbrush_mount';
+        bMount.name = 'operator_offhand_weapon_mount';
         brushGltf.scene.traverse((obj) => {
           if (obj.isMesh) {
             obj.castShadow = true;
@@ -3822,7 +3903,6 @@ export class JsspsiStudioRenderer {
           }
         });
         bMount.add(brushGltf.scene);
-        if (this.brushMount?.parent) this.brushMount.parent.remove(this.brushMount);
         this.brushMount = bMount;
       }
 
@@ -4970,6 +5050,40 @@ export class JsspsiStudioRenderer {
       this.modelRoot.add(this.weaponOrbitPivot);
     }
 
+    const ws = this.weaponSpec || {};
+    const handMode = ws.mode === 'hand';
+    const combatVisible = Boolean(mw.enabled && (!ws.showOnlyInCombat || mw.skillState || (mw.weaponHoldTimer || 0) > 0));
+
+    if (handMode) {
+      if (this.weaponMount) {
+        const mBone = this.bonesByName.get(ws.mainBone || 'wep_R');
+        if (mBone && this.weaponCurrentParent !== mBone) {
+          mBone.add(this.weaponMount);
+          this.weaponCurrentParent = mBone;
+          this._clearWeaponTrailSamples();
+        }
+        const mp = ws.mainPos || [0, 0, 0];
+        const mr = ws.mainRot || [0, 0, 0];
+        this.weaponMount.position.set(mp[0], mp[1], mp[2]);
+        this.weaponMount.rotation.set(mr[0], mr[1], mr[2]);
+        this.weaponMount.scale.setScalar(ws.mainScale ?? 1.0);
+        this.weaponMount.visible = Boolean(combatVisible && mBone);
+      }
+      if (this.brushMount) {
+        const oBone = this.bonesByName.get(ws.offhandBone || 'wep_L');
+        if (oBone && this.brushMount.parent !== oBone) {
+          oBone.add(this.brushMount);
+        }
+        const op = ws.offhandPos || [0, 0, 0];
+        const or = ws.offhandRot || [0, 0, 0];
+        this.brushMount.position.set(op[0], op[1], op[2]);
+        this.brushMount.rotation.set(or[0], or[1], or[2]);
+        this.brushMount.scale.setScalar(ws.offhandScale ?? 1.0);
+        this.brushMount.visible = Boolean(combatVisible && oBone);
+      }
+      return;
+    }
+
     // 1. Mount Maobi calligraphy brush cleanly into wep_R (right hand)
     if (this.brushMount) {
       const wepR = this.bonesByName.get('wep_R');
@@ -5013,6 +5127,29 @@ export class JsspsiStudioRenderer {
   _updateWeaponFlightAndTrail(dtSec, nowMs) {
     if (!this.modelRoot) return;
     const mw = this.mapWalk;
+    const ws = this.weaponSpec || {};
+
+    if (ws.mode === 'hand') {
+      const combatVisible = Boolean(mw.enabled && (!ws.showOnlyInCombat || mw.skillState || (mw.weaponHoldTimer || 0) > 0));
+      if (this.weaponMount) {
+        const mBone = this.bonesByName.get(ws.mainBone || 'wep_R');
+        if (mBone && this.weaponCurrentParent !== mBone) {
+          mBone.add(this.weaponMount);
+          this.weaponCurrentParent = mBone;
+          this._clearWeaponTrailSamples();
+        }
+        this.weaponMount.visible = Boolean(combatVisible && mBone);
+      }
+      if (this.brushMount) {
+        const oBone = this.bonesByName.get(ws.offhandBone || 'wep_L');
+        if (oBone && this.brushMount.parent !== oBone) {
+          oBone.add(this.brushMount);
+        }
+        this.brushMount.visible = Boolean(combatVisible && oBone);
+      }
+      this._clearWeaponTrailSamples();
+      return;
+    }
 
     // 1. Floating idle levitation diagonally behind her back (tip angled cleanly downward-outward)
     if (this.weaponFloatPivot) {
@@ -5181,6 +5318,15 @@ export class JsspsiStudioRenderer {
   }
 
   _getSkillReachCfg(skillId, stageIndex = 0) {
+    const profSk = this.combatProfile?.skills?.[skillId];
+    if (profSk) {
+      const stages = profSk.stages || [];
+      const st = stages[Math.min(stages.length - 1, Math.max(0, stageIndex))] || stages[0] || {};
+      const minR = profSk.rangeMin ?? 1.0;
+      const maxR = st.range ?? profSk.rangeMax ?? 6.0;
+      const defaultDist = Number((minR + (maxR - minR) * 0.55).toFixed(2));
+      return { minR, maxR, defaultDist };
+    }
     if (skillId === 'attack') return { minR: 1.0, maxR: 4.0, defaultDist: 2.5 };
     if (skillId === 'q') return { minR: 1.4, maxR: 6.0, defaultDist: 3.6 };
     if (skillId === 'w') return { minR: 1.8, maxR: 8.0, defaultDist: 4.8 };
@@ -5191,6 +5337,44 @@ export class JsspsiStudioRenderer {
 
   _getSkillSpec(skillId) {
     const mw = this.mapWalk;
+    const profSk = this.combatProfile?.skills?.[skillId];
+    if (profSk && Array.isArray(profSk.stages) && profSk.stages.length > 0) {
+      const stages = profSk.stages;
+      let idx = 0;
+      if (skillId === 'attack') {
+        idx = Math.max(0, Math.min(stages.length - 1, mw.comboStep || 0));
+      } else if (skillId === 'q' && stages.length > 1) {
+        idx = (mw.qRecastTimer || 0) > 0 ? Math.max(0, Math.min(stages.length - 1, mw.qComboStep || 0)) : 0;
+      }
+      const st = stages[idx] || stages[0];
+      const shape = profSk.aimShape || 'line';
+      const aimType = shape === 'circle' ? 'aoe' : (shape === 'cone' ? 'cone' : 'line');
+      return {
+        skillId,
+        stageIndex: idx,
+        clipId: st.clipId,
+        dur: st.dur || 1.0,
+        cancelAt: st.cancelAt ?? Math.max(0.25, (st.dur || 1.0) * 0.6),
+        hitAt: st.hitAt ?? 0.2,
+        vfx: st.vfx || (shape === 'circle' ? 'burst' : (skillId === 'e' ? 'dash' : 'slash')),
+        range: st.range ?? profSk.rangeMax ?? 6.0,
+        width: st.width ?? 1.25,
+        arcDeg: st.arcDeg ?? 120,
+        radius: st.radius ?? profSk.radius ?? 3.4,
+        outerRadius: st.range ?? profSk.rangeMax ?? 10.0,
+        tilt: st.tilt || 0,
+        dashDist: st.dashDist || 0,
+        shakeAmp: st.shakeAmp || 0,
+        shakeDur: st.shakeDur || 0,
+        color: st.color ?? profSk.color ?? 0x0ea5e9,
+        coreColor: st.coreColor ?? profSk.coreColor ?? 0x67e8f9,
+        aimType,
+        cd: st.cd ?? profSk.cd ?? 1.0,
+        projectile: Boolean(st.projectile),
+        muzzleBone: st.muzzleBone || 'wep_R',
+        boltColor: st.boltColor ?? profSk.coreColor ?? 0x38bdf8,
+      };
+    }
     if (skillId === 'attack') {
       const stages = [
         { clipId: 'si_005', dur: 1.20, cancelAt: 0.34, hitAt: 0.08, vfx: 'slash', range: 4.0, arcDeg: 122, tilt: -0.34, color: 0x0d9488, coreColor: 0x2dd4bf, dashDist: 0 },
@@ -5485,19 +5669,19 @@ export class JsspsiStudioRenderer {
     if (this.walkTargetGroup) this.walkTargetGroup.visible = false;
     if (this.walkPathLine) this.walkPathLine.visible = false;
 
+    const isJsspsiKit = !this.combatProfile || this.combatProfile.id === 'chr_0036_jsspsi' || Boolean(this.combatProfile.summons);
+    const atkStages = this.combatProfile?.skills?.attack?.stages?.length || 5;
+    const qStages = this.combatProfile?.skills?.q?.stages?.length || (isJsspsiKit ? 3 : 1);
+
     if (skillId === 'attack') {
       mw.cooldowns.attack = spec.cd;
-      mw.comboStep = (spec.stageIndex + 1) % 5;
+      mw.comboStep = (spec.stageIndex + 1) % atkStages;
       mw.comboResetTimer = 2.6;
-      this._triggerAyaoAttack(spec.stageIndex === 4);
+      if (isJsspsiKit) this._triggerAyaoAttack(spec.stageIndex === 4);
     } else if (skillId === 'q') {
-      if (spec.stageIndex === 0) {
+      if (qStages > 1 && spec.stageIndex < qStages - 1) {
         mw.cooldowns.q = 0.35;
-        mw.qComboStep = 1;
-        mw.qRecastTimer = 4.8;
-      } else if (spec.stageIndex === 1) {
-        mw.cooldowns.q = 0.35;
-        mw.qComboStep = 2;
+        mw.qComboStep = spec.stageIndex + 1;
         mw.qRecastTimer = 4.8;
       } else {
         mw.cooldowns.q = spec.cd;
@@ -5560,55 +5744,74 @@ export class JsspsiStudioRenderer {
       hitZ: hitPos.z,
     };
 
-    if (skillId === 'r') {
-      this._spawnCombatVfx('ult_tele', hitPos.x, hitPos.z, yaw, spec.color, 4.0);
+    if (skillId === 'r' && !this.endfieldVfx?.ready) {
+      this._spawnCombatVfx('ult_tele', hitPos.x, hitPos.z, yaw, spec.color, spec.radius || 4.0);
     }
 
     let forwardX = hitPos.x;
     let forwardZ = hitPos.z;
-    if (skillId === 'q') {
-      if (spec.stageIndex === 0) {
-        forwardX = hitPos.x;
-        forwardZ = hitPos.z;
-        mw.qPendingSpawn = { x: hitPos.x, z: hitPos.z, yaw, delay: 0.26 };
-      } else if (spec.stageIndex === 1) {
-        const qx = this.qSummon?.x ?? mw.qPendingSpawn?.x ?? forwardX;
-        const qz = this.qSummon?.z ?? mw.qPendingSpawn?.z ?? forwardZ;
-        forwardX = qx;
-        forwardZ = qz;
-        mw.skillState.hitX = qx;
-        mw.skillState.hitZ = qz;
-        this._pulseQPhantomHurt();
-      } else {
-        const qx = this.qSummon?.x ?? mw.qPendingSpawn?.x ?? forwardX;
-        const qz = this.qSummon?.z ?? mw.qPendingSpawn?.z ?? forwardZ;
-        forwardX = qx;
-        forwardZ = qz;
-        mw.skillState.hitX = qx;
-        mw.skillState.hitZ = qz;
-        mw.qPendingSpawn = null;
-        this._burstQInkSeal();
-        this._triggerQPhantomDead();
+    if (isJsspsiKit) {
+      if (skillId === 'q') {
+        if (spec.stageIndex === 0) {
+          forwardX = hitPos.x;
+          forwardZ = hitPos.z;
+          mw.qPendingSpawn = { x: hitPos.x, z: hitPos.z, yaw, delay: 0.26 };
+        } else if (spec.stageIndex === 1) {
+          const qx = this.qSummon?.x ?? mw.qPendingSpawn?.x ?? forwardX;
+          const qz = this.qSummon?.z ?? mw.qPendingSpawn?.z ?? forwardZ;
+          forwardX = qx;
+          forwardZ = qz;
+          mw.skillState.hitX = qx;
+          mw.skillState.hitZ = qz;
+          this._pulseQPhantomHurt();
+        } else {
+          const qx = this.qSummon?.x ?? mw.qPendingSpawn?.x ?? forwardX;
+          const qz = this.qSummon?.z ?? mw.qPendingSpawn?.z ?? forwardZ;
+          forwardX = qx;
+          forwardZ = qz;
+          mw.skillState.hitX = qx;
+          mw.skillState.hitZ = qz;
+          mw.qPendingSpawn = null;
+          this._burstQInkSeal();
+          this._triggerQPhantomDead();
+        }
+      } else if (skillId === 'w') {
+        // combo_skill body_F_basert hovers at local (+1.45, +0.55) under rotation.y=yaw -> compensate so dragon arcs directly over hitPos
+        mw.rPendingSpawn = null;
+        mw.wPendingSpawn = {
+          x: hitPos.x - Math.cos(yaw) * 1.45 - Math.sin(yaw) * 0.55,
+          z: hitPos.z + Math.sin(yaw) * 1.45 - Math.cos(yaw) * 0.55,
+          yaw,
+          delay: 0.05,
+          targetX: hitPos.x,
+          targetZ: hitPos.z,
+        };
+      } else if (skillId === 'e') {
+        this._spawnDashAfterimage(cx, cz, yaw);
+      } else if (skillId === 'r') {
+        mw.wPendingSpawn = null;
+        // ult Root dives at local (+0.35, -12.7, +8.15) * 0.56 = (+0.20, -7.1, +4.56) -> align punch straight onto hitPos
+        const rOffX = hitPos.x - (Math.cos(yaw) * 0.20 + Math.sin(yaw) * 4.56);
+        const rOffZ = hitPos.z - (-Math.sin(yaw) * 0.20 + Math.cos(yaw) * 4.56);
+        mw.rPendingSpawn = { x: rOffX, z: rOffZ, yaw, delay: 0.45, targetX: hitPos.x, targetZ: hitPos.z };
       }
-    } else if (skillId === 'w') {
-      // combo_skill body_F_basert hovers at local (+1.45, +0.55) under rotation.y=yaw -> compensate so dragon arcs directly over hitPos
-      mw.rPendingSpawn = null;
-      mw.wPendingSpawn = {
-        x: hitPos.x - Math.cos(yaw) * 1.45 - Math.sin(yaw) * 0.55,
-        z: hitPos.z + Math.sin(yaw) * 1.45 - Math.cos(yaw) * 0.55,
-        yaw,
-        delay: 0.05,
-        targetX: hitPos.x,
-        targetZ: hitPos.z,
-      };
     } else if (skillId === 'e') {
       this._spawnDashAfterimage(cx, cz, yaw);
-    } else if (skillId === 'r') {
-      mw.wPendingSpawn = null;
-      // ult Root dives at local (+0.35, -12.7, +8.15) * 0.56 = (+0.20, -7.1, +4.56) -> align punch straight onto hitPos
-      const rOffX = hitPos.x - (Math.cos(yaw) * 0.20 + Math.sin(yaw) * 4.56);
-      const rOffZ = hitPos.z - (-Math.sin(yaw) * 0.20 + Math.cos(yaw) * 4.56);
-      mw.rPendingSpawn = { x: rOffX, z: rOffZ, yaw, delay: 0.45, targetX: hitPos.x, targetZ: hitPos.z };
+    }
+
+    if (spec.projectile) {
+      const groundY = this.bounds?.minY || 0;
+      const mBone = this.bonesByName?.get(spec.muzzleBone || 'wep_R');
+      const startPos = new THREE.Vector3();
+      if (mBone) {
+        mBone.updateWorldMatrix(true, false);
+        mBone.getWorldPosition(startPos);
+        startPos.x += Math.sin(yaw) * 0.28;
+        startPos.z += Math.cos(yaw) * 0.28;
+      } else {
+        startPos.set(cx + Math.sin(yaw) * 0.55, groundY + 1.05, cz + Math.cos(yaw) * 0.55);
+      }
+      this._spawnRangedProjectile(startPos, hitPos.x, hitPos.z, groundY, Math.max(0.14, spec.hitAt || 0.22), spec.boltColor || spec.coreColor, skillId === 'q');
     }
 
     const efSkillKey = (skillId === 'attack' || skillId === 'q' || skillId === 'w' || skillId === 'e' || skillId === 'r')
@@ -5713,6 +5916,57 @@ export class JsspsiStudioRenderer {
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
     return geo;
+  }
+
+  _spawnRangedProjectile(startPos, targetX, targetZ, groundY, flightDur = 0.22, colorHex = 0x38bdf8, isOrb = false) {
+    if (!this.combatVfxGroup) return;
+    const grp = new THREE.Group();
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const auraMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMesh = new THREE.Mesh(
+      isOrb ? new THREE.SphereGeometry(0.18, 12, 10) : new THREE.CylinderGeometry(0.035, 0.015, 0.72, 8),
+      coreMat
+    );
+    const auraMesh = new THREE.Mesh(
+      isOrb ? new THREE.SphereGeometry(0.32, 12, 10) : new THREE.CylinderGeometry(0.08, 0.03, 1.05, 8),
+      auraMat
+    );
+    if (!isOrb) {
+      coreMesh.rotation.x = Math.PI / 2;
+      auraMesh.rotation.x = Math.PI / 2;
+    }
+    grp.add(auraMesh, coreMesh);
+
+    const endPos = new THREE.Vector3(targetX, groundY + (isOrb ? 0.55 : 0.88), targetZ);
+    const yaw = Math.atan2(endPos.x - startPos.x, endPos.z - startPos.z);
+    grp.position.copy(startPos);
+    grp.rotation.y = yaw;
+    this.combatVfxGroup.add(grp);
+    this.combatVfxList.push({
+      mesh: grp,
+      age: 0,
+      life: Math.max(0.14, flightDur + 0.04),
+      updateFn: (p) => {
+        const u = Math.min(1, p / 0.86);
+        grp.position.lerpVectors(startPos, endPos, u);
+        if (isOrb) grp.position.y += Math.sin(u * Math.PI) * 1.15;
+        const fade = p > 0.82 ? Math.max(0, 1 - (p - 0.82) / 0.18) : 1;
+        coreMat.opacity = 0.95 * fade;
+        auraMat.opacity = 0.85 * fade;
+      },
+    });
   }
 
   _spawnCombatVfx(kind, x, z, yaw, colorHex, range = 3.2, opts = {}) {

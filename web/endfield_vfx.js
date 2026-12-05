@@ -89,7 +89,7 @@ const VFX_FRAG = /* glsl */ `
       // Color-only RGB texture (e.g. ultskill_scroll) driven by _MaskTex
       rawAlpha = 1.0;
     } else {
-      rawAlpha = lumaMask;
+      rawAlpha = uMainInvert > 0.5 ? max(0.0, (lumaMask - 0.36) / 0.64) : lumaMask;
     }
     if (!isAtlas) {
       if (uClampMain.x > 0.5) {
@@ -302,11 +302,30 @@ export class EndfieldVfxEngine {
     this.geometries.set('__horiz__', hPlane);
   }
 
+  async setBaseUrl(nextBaseUrl) {
+    const clean = String(nextBaseUrl || '/textures/vfx_jsspsi').replace(/\/+$/, '');
+    if (clean === this.baseUrl && this.ready) return this.pack;
+    this.clear();
+    for (const tex of this.textures.values()) tex.dispose?.();
+    this.textures.clear();
+    for (const [k, geo] of this.geometries.entries()) {
+      if (k !== '__billboard__' && k !== '__horiz__') geo.dispose?.();
+    }
+    for (const k of [...this.geometries.keys()]) {
+      if (k !== '__billboard__' && k !== '__horiz__') this.geometries.delete(k);
+    }
+    this.baseUrl = clean;
+    this.pack = null;
+    this.ready = false;
+    this.loadingPromise = null;
+    return this.load();
+  }
+
   async load() {
     if (this.loadingPromise) return this.loadingPromise;
     this.loadingPromise = (async () => {
       try {
-        const res = await fetch(`${this.baseUrl}/pack.json?v=52`);
+        const res = await fetch(`${this.baseUrl}/pack.json?v=53`);
         if (!res.ok) throw new Error(`VFX pack HTTP ${res.status}`);
         this.pack = await res.json();
 
@@ -390,17 +409,6 @@ export class EndfieldVfxEngine {
     const mc = m.mainColor || [1, 1, 1, 1];
     const sc = em.startColor || [1, 1, 1, 1];
     const rawMultiply = m.blendMode === 2 || (m.srcBlend === 2 && m.dstBlend === 0);
-    // Glow/white-core highlight layers tagged Multiply in Endfield darken bright #eaf0f7 floors into mud
-    const isSoftGlowOverride = rawMultiply && (
-      /glow|baod|zaod|shu_002|hit_light/i.test(em.name || '') ||
-      ((mc[0] + mc[1] + mc[2]) * (sc[0] + sc[1] + sc[2]) >= 1.5)
-    );
-    const isMultiply = rawMultiply && !isSoftGlowOverride;
-    const useBlend = (m.useBlend ?? 0) > 0;
-    const bt = useBlend ? (m.blendTint || [1, 1, 1, 1]) : [1, 1, 1, 1];
-    const tintAlphaMul = Math.min(1.15, Math.max(0.45, m.tintColorAlpha ?? 1.0));
-    const maskST = st('_MaskTex');
-    const skipTiledBillboardMask = Boolean(tex._MaskTex && em.renderMode === 0 && maskST[0] >= 4 && maskST[1] >= 4);
     const tm = this.pack?.texMeta || {};
     const mainMeta = tex._MainTex ? tm[tex._MainTex] : null;
     const maskMeta = tex._MaskTex ? tm[tex._MaskTex] : null;
@@ -409,6 +417,21 @@ export class EndfieldVfxEngine {
     const mainHasAlpha = mainMeta ? (mainMeta.hasAlpha ? 1.0 : 0.0) : 1.0;
     const maskHasAlpha = maskMeta ? (maskMeta.hasAlpha ? 1.0 : 0.0) : 1.0;
     const mainInvert = mainMeta && !mainMeta.hasAlpha && mainMeta.whiteBg ? 1.0 : 0.0;
+    // Glow/white-core highlight layers tagged Multiply or AlphaBlend-without-alpha darken bright #eaf0f7 floors into mud
+    const isSoftGlowOverride = (
+      (rawMultiply && (
+        /glow|baod|zaod|shu_002|hit_light/i.test(em.name || '') ||
+        ((mc[0] + mc[1] + mc[2]) * (sc[0] + sc[1] + sc[2]) >= 1.5)
+      )) ||
+      (m.blendMode === 0 && !rawMultiply && mainHasAlpha < 0.5 && mainInvert < 0.5 && em.renderMode !== 4 &&
+        (/glow|baod|zaod|shu_002|hit_light|flare|star/i.test(em.name || '') || /glow|star|hit_126/i.test(tex._MainTex || '')))
+    );
+    const isMultiply = rawMultiply && !isSoftGlowOverride;
+    const useBlend = (m.useBlend ?? 0) > 0;
+    const bt = useBlend ? (m.blendTint || [1, 1, 1, 1]) : [1, 1, 1, 1];
+    const tintAlphaMul = Math.min(1.15, Math.max(0.45, m.tintColorAlpha ?? 1.0));
+    const maskST = st('_MaskTex');
+    const skipTiledBillboardMask = Boolean(tex._MaskTex && em.renderMode === 0 && maskST[0] >= 4 && maskST[1] >= 4);
     const isNoiseOrFlowMask = Boolean(tex._MaskTex && maskHasAlpha < 0.5 && /flow|noise/i.test(tex._MaskTex));
     const isAdditive = !isMultiply && ((m.blendMode === 1) || (isSoftGlowOverride && mainInvert < 0.5));
     // Feather all camera/ground billboards (renderMode 0 and 2) before quad edges to prevent tiled/disturbed square crops
@@ -476,7 +499,12 @@ export class EndfieldVfxEngine {
 
   spawnPrefab(prefabKey, { x = 0, y = 0, z = 0, yaw = 0, scale = 1.0, attachBone = null, followBone = null, maxDuration = 2.8 } = {}) {
     const key = String(prefabKey || '').toLowerCase();
-    if (key === 'p_fxbat_jsspsi_combo_skill_line_01' || key === 'p_fxbat_jsspsi_combo_skill_line_02_hit') return null;
+    if (
+      key === 'p_fxbat_jsspsi_combo_skill_line_01' ||
+      key === 'p_fxbat_jsspsi_combo_skill_line_02_hit' ||
+      key === 'p_fxbat_tangtang_skill_ult_background' ||
+      key === 'p_fxbat_tangtang_skill_ult_background_1'
+    ) return null;
     const def = this.pack?.prefabs?.[key];
     if (!def || !this.ready || !this.parentGroup) return null;
 
@@ -517,9 +545,30 @@ export class EndfieldVfxEngine {
       p_fxbat_jsspsi_ultskill_mountain: 0.012,
       p_fxbat_jsspsi_ultskill_trail_b: 0.55,
       p_fxbat_jsspsi_ultskill_trail_w: 0.55,
+      // Tangtang (chr_0027_tangtang) arena scales
+      p_fxbat_tangtang_attack_03_start_02: 0.55,
+      p_fxbat_tangtang_attack_03_wind: 0.50,
+      p_fxbat_tangtang_attack_05_absorb: 0.52,
+      p_fxbat_tangtang_skill_dimian: 0.45,
+      p_fxbat_tangtang_skill_water_02: 0.42,
+      p_fxbat_tangtang_skill_tornado_loop: 0.72,
+      p_fxbat_tangtang_skill_tornado_out: 0.48,
+      p_fxbat_tangtang_combo_skill_trail_01: 0.55,
+      p_fxbat_tangtang_battle_combo_skill_start_01: 0.22,
+      p_fxbat_tangtang_battle_combo_skill_start_01_hand_03: 0.16,
+      p_fxbat_tangtang_combo_skill_water_05: 0.30,
+      p_fxbat_tangtang_skill_ult_fazhen_kuo: 0.45,
+      p_fxbat_tangtang_ultskill_live_start: 0.35,
+      p_fxbat_tangtang_ultskill_live_loop: 0.26,
+      p_fxbat_tangtang_ultskill_live_loop_1: 0.35,
+      p_fxbat_tangtang_ultskill_live_loop_2: 0.55,
+      p_fxbat_tangtang_ultskill_live_loop_countdown: 0.28,
+      p_fxbat_tangtang_ultskill_live_loop_countdown_end: 0.28,
+      p_fxbat_tangtang_ultskill_live_end_high: 0.28,
+      p_fxbat_tangtang_ultskill_live_end_new: 0.28,
     };
     const rootScale = scale * (PREFAB_ARENA_SCALE[key] || 1.0);
-    const isWaterVortex = key.includes('ultskill_water');
+    const isWaterVortex = key === 'p_fxbat_jsspsi_ultskill_water';
     const isScroll = key.includes('ultskill_scroll');
     const isMountain = key.includes('ultskill_mountain');
     const isQipan = key.includes('start_01_qipan');
@@ -590,16 +639,7 @@ export class EndfieldVfxEngine {
       const syPeak = em.size3D && em.sizeY
         ? (em.sizeY.mode === 1 && em.sizeY.samples?.length ? Math.max(...em.sizeY.samples) : Math.max(em.sizeY.v0 || 1, em.sizeY.v1 || 1))
         : sxPeak;
-      // Lay large water-vortex camera billboards flat on the floor so they never bisect y=0 with a straight bottom edge
-      const flattenWaterBillboard = isWaterVortex && em.renderMode === 0 && sxPeak >= 10.0;
-      const effRenderMode = flattenWaterBillboard ? 2 : em.renderMode;
-
       const host = nodeObjs[em.nodeIdx] || root;
-      const geo = effRenderMode === 4
-        ? this.geometries.get(em.mesh)
-        : (effRenderMode === 2 ? this.geometries.get('__horiz__') : this.geometries.get('__billboard__'));
-      if (!geo) continue;
-
       // Unity scalingMode: 0=Hierarchy (full ancestor chain), 1=Local (own node.scl only), 2=Shape (unscaled)
       const cScl = nodeCumScale[em.nodeIdx] || [1, 1, 1];
       const sMode = em.scalingMode ?? 0;
@@ -618,9 +658,23 @@ export class EndfieldVfxEngine {
           : [1, 1, 1]);
       // Filter cutscene sky/backdrop mega-planes and towering pillars by effective world extent
       const maxNodeScl = Math.max(effScl[0], effScl[1], effScl[2]);
+      const estQuadDiam = Math.max(sxPeak, syPeak) * maxNodeScl * rootScale;
+      const nodePosY = Math.abs(host.position?.y || 0);
+      // Lay large ground-level camera billboards flat on the floor so they never bisect y=0 with a straight bottom edge
+      const flattenWaterBillboard = em.renderMode === 0 && !attachBone && (
+        (isWaterVortex && sxPeak >= 10.0) ||
+        (nodePosY < 1.2 && estQuadDiam >= 3.5 && /glow|baod|kuo/i.test(em.name || ''))
+      );
+      const effRenderMode = flattenWaterBillboard ? 2 : em.renderMode;
+
+      const geo = effRenderMode === 4
+        ? this.geometries.get(em.mesh)
+        : (effRenderMode === 2 ? this.geometries.get('__horiz__') : this.geometries.get('__billboard__'));
+      if (!geo) continue;
+
       if (effRenderMode !== 4) {
         const quadMax = isWaterVortex ? 110.0 : 16.0;
-        if (Math.max(sxPeak, syPeak) * maxNodeScl * rootScale > quadMax) continue;
+        if (estQuadDiam > quadMax) continue;
         // Skip ultra-thin high-stretch needles and huge ground-clipping billboard clouds
         if (effRenderMode === 1 && sxPeak < 0.05 && Math.abs(em.lengthScale ?? 2) > 10.0) continue;
         if (effRenderMode === 0 && /yun/i.test(em.name || '') && sxPeak * maxNodeScl * rootScale > 5.0) continue;

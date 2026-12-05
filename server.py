@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import mimetypes
+import os
 import re
 import struct
 import subprocess
@@ -34,6 +35,7 @@ WEB_DIR = STUDIO_DIR / "web"
 TEXTURES_DIR = STUDIO_DIR / "assets" / "textures"
 MODELS_DIR = STUDIO_DIR / "assets" / "models"
 PHYSICS_DIR = STUDIO_DIR / "assets" / "physics"
+COMBAT_DIR = STUDIO_DIR / "assets" / "combat"
 PHYSICS_PATH = PHYSICS_DIR / "jsspsi_magicacloth.json"
 NATIVE_MODEL_GLB_PATH = MODELS_DIR / "chr_0036_jsspsi_uimodel.glb"
 CACHE_DIR = STUDIO_DIR / "cache" / "motions"
@@ -44,7 +46,7 @@ PORTRAITS_CACHE_DIR = STUDIO_DIR / "cache" / "portraits"
 CATALOG_CACHE_PATH = STUDIO_DIR / "cache" / "operators_catalog.json"
 FULL_CATALOG_CACHE_PATH = STUDIO_DIR / "cache" / "catalog.json"
 VFS_PIPELINE_SCRIPT = STUDIO_DIR / "vfs_pipeline.py"
-VFS_PYTHON_EXE = Path(r"D:\Mywork\终末地特效解包\.venv\Scripts\python.exe")
+VFS_PYTHON_EXE = Path(os.environ.get("ENDFIELD_VFS_PYTHON", r"D:\Mywork\终末地特效解包\.venv\Scripts\python.exe"))
 
 DEFAULT_MODEL_ID = "chr_0036_jsspsi"
 SOURCE_BIP_HEIGHT = 0.9459277
@@ -130,8 +132,8 @@ OPERATORS_CATALOG: list[dict] = [
     },
 ]
 
-SI_STUDIO_ROOT = Path(r"D:\Mywork\si-blender\si-studio")
-VENDOR_THREE_DIR = SI_STUDIO_ROOT / "apps" / "resource-explorer" / "vendor" / "three"
+SI_STUDIO_ROOT = Path(os.environ.get("SI_STUDIO_ROOT", r"D:\Mywork\si-blender\si-studio"))
+VENDOR_THREE_DIR = Path(os.environ.get("THREE_VENDOR_DIR", str(SI_STUDIO_ROOT / "apps" / "resource-explorer" / "vendor" / "three")))
 MODEL_GLB_PATH = NATIVE_MODEL_GLB_PATH if NATIVE_MODEL_GLB_PATH.is_file() else (SI_STUDIO_ROOT / "apps" / "resource-explorer" / "native-assets" / "si-outfit-v2.glb")
 MOTIONS_DIR = SI_STUDIO_ROOT / "assets" / "motions"
 CATALOG_PATH = MOTIONS_DIR / "catalog.json"
@@ -494,8 +496,68 @@ class MotionEngine:
             self._catalog_items.append(item)
 
         self._items_by_id = {item["id"]: item for item in self._catalog_items}
+        self._combat_packs: dict[str, dict] = {}
+        self._combat_motion_packs: dict[str, dict] = {}
+        self._load_combat_packs()
         self._motions_responses: dict[str, dict] = {}
         self._motions_response = self._build_motions_response(DEFAULT_MODEL_ID)
+
+    def _load_combat_packs(self) -> None:
+        if not COMBAT_DIR.is_dir():
+            return
+        for op_dir in sorted(COMBAT_DIR.iterdir()):
+            if not op_dir.is_dir():
+                continue
+            cid = op_dir.name
+            cfg_path = op_dir / "combat.json"
+            if cfg_path.is_file():
+                try:
+                    self._combat_packs[cid] = json.loads(cfg_path.read_text(encoding="utf-8"))
+                except Exception as exc:
+                    sys.stderr.write(f"[COMBAT] failed reading {cfg_path}: {exc}\n")
+            mot_dir = op_dir / "motions"
+            skel_path = mot_dir / "skeleton.json"
+            cat_path = mot_dir / "catalog.json"
+            if skel_path.is_file() and cat_path.is_file():
+                try:
+                    skel = json.loads(skel_path.read_text(encoding="utf-8"))
+                    rows_raw = json.loads(cat_path.read_text(encoding="utf-8"))
+                    rows_by_id: dict[str, dict] = {}
+                    items_by_id: dict[str, dict] = {}
+                    items_list: list[dict] = []
+                    for row in rows_raw:
+                        mid = row["id"]
+                        npz_p = mot_dir / row["data"]
+                        if not npz_p.is_file():
+                            continue
+                        rows_by_id[mid] = {**row, "absDataPath": str(npz_p)}
+                        item = {
+                            "id": mid,
+                            "name": row.get("name", mid),
+                            "title": row.get("title", mid),
+                            "category": row.get("category", "battle"),
+                            "duration": round(float(row.get("duration", 1.0)), 4),
+                            "frames": int(row.get("frames", 2)),
+                            "fps": round(float(row.get("fps", 30.0)), 3),
+                            "sizeBytes": npz_p.stat().st_size,
+                            "loop": bool(row.get("loop", False)),
+                        }
+                        items_by_id[mid] = item
+                        items_list.append(item)
+                    self._combat_motion_packs[cid] = {
+                        "skeleton": skel,
+                        "count": len(skel["paths"]),
+                        "rest_p": np.asarray(skel["local_positions"], dtype=np.float64),
+                        "rest_r": np.asarray(skel["local_rotations"], dtype=np.float64),
+                        "rows": rows_by_id,
+                        "items": items_by_id,
+                        "items_list": items_list,
+                    }
+                except Exception as exc:
+                    sys.stderr.write(f"[COMBAT] failed reading motions for {cid}: {exc}\n")
+
+    def get_combat_profile(self, model_id: str) -> dict | None:
+        return self._combat_packs.get((model_id or "").strip())
 
     def _load_vfs_catalog(self) -> list[dict]:
         legacy_by_id = {e["id"]: e for e in OPERATORS_CATALOG}
@@ -863,25 +925,43 @@ class MotionEngine:
 
     def _build_motions_response(self, model_id: str = DEFAULT_MODEL_ID) -> dict:
         mid = self._resolve_model_id(model_id)
+        op_pack = self._combat_motion_packs.get(mid)
+        all_items_by_id = dict(self._items_by_id)
+        if op_pack:
+            all_items_by_id.update(op_pack["items"])
+
         m_cfg = self._models.get(mid, {})
         pref_def = m_cfg.get("defaultMotion") or DEFAULT_MOTION_ID
-        default_id = pref_def if pref_def in self._items_by_id else (
-            DEFAULT_MOTION_ID if DEFAULT_MOTION_ID in self._items_by_id else self._catalog_items[0]["id"]
+        default_id = pref_def if pref_def in all_items_by_id else (
+            DEFAULT_MOTION_ID if DEFAULT_MOTION_ID in all_items_by_id else self._catalog_items[0]["id"]
         )
         featured_order = (
             [pref_def] + [fid for fid in FEATURED_IDS if fid != pref_def]
-            if pref_def in self._items_by_id
+            if pref_def in all_items_by_id
             else FEATURED_IDS
         )
-        featured = [self._items_by_id[fid] for fid in featured_order if fid in self._items_by_id]
+        op_featured = [item for item in (op_pack["items_list"] if op_pack else []) if item.get("category") == "featured_menu"]
+        featured = op_featured + [all_items_by_id[fid] for fid in featured_order if fid in all_items_by_id]
 
         grouped: dict[str, list[dict]] = {cid: [] for cid, _, _ in CATEGORY_SPECS}
+        if op_pack:
+            for item in op_pack["items_list"]:
+                raw_cat = item.get("category") or "combat"
+                if raw_cat == "battle":
+                    raw_cat = "combat"
+                cat_id = raw_cat if raw_cat in grouped else "combat"
+                grouped[cat_id].append(item)
         for item in self._catalog_items:
             grouped[item["category"]].append(item)
 
-        # Sort 3c_ and si_ exclusive clips first, then by id
+        # Sort operator-exclusive clips first, then 3c_, then si_ clips
         for cid in grouped:
-            grouped[cid].sort(key=lambda x: (0 if x["id"].startswith("3c_") else (1 if x["id"].startswith("si_") else 2), x["id"]))
+            grouped[cid].sort(
+                key=lambda x: (
+                    0 if (op_pack and x["id"] in op_pack["items"]) else (1 if x["id"].startswith("3c_") else (2 if x["id"].startswith("si_") else 3)),
+                    x["id"],
+                )
+            )
 
         categories = [
             {
@@ -922,9 +1002,9 @@ class MotionEngine:
                 self._clip_locks[motion_id] = lock
             return lock
 
-    def _load_source_local(self, row: dict) -> tuple[np.ndarray, dict[str, np.ndarray]]:
+    def _load_source_local(self, row: dict, skeleton_count: int | None = None) -> tuple[np.ndarray, dict[str, np.ndarray]]:
         data_path = Path(row["absDataPath"]) if row.get("absDataPath") else (MOTIONS_DIR / row["data"])
-        count = self._skeleton_count
+        count = int(skeleton_count or self._skeleton_count)
         with np.load(data_path, allow_pickle=False) as data:
             times = np.asarray(data["times"], dtype=np.float64).copy()
             frames = len(times)
@@ -932,7 +1012,9 @@ class MotionEngine:
             for key in ("local_positions", "local_rotations", "local_scales"):
                 base = data[key + "_base"]
                 values = np.broadcast_to(base, (frames, count, base.shape[-1])).copy()
-                values[:, data[key + "_indices"]] = data[key + "_values"]
+                idx_arr = data[key + "_indices"]
+                if len(idx_arr) > 0:
+                    values[:, idx_arr] = data[key + "_values"]
                 local[key] = values
         times -= times[0]
         return times, local
@@ -1236,8 +1318,16 @@ class MotionEngine:
         }
         return metadata, binary
 
-    def _pack_native_clip(self, motion_id: str, row: dict, times: np.ndarray, local: dict[str, np.ndarray], model_id: str = DEFAULT_MODEL_ID) -> tuple[dict, bytes]:
-        item = self._items_by_id[motion_id]
+    def _pack_native_clip(
+        self,
+        motion_id: str,
+        row: dict,
+        times: np.ndarray,
+        local: dict[str, np.ndarray],
+        model_id: str = DEFAULT_MODEL_ID,
+        op_pack: dict | None = None,
+    ) -> tuple[dict, bytes]:
+        item = op_pack["items"][motion_id] if op_pack else self._items_by_id[motion_id]
         times_f32 = np.ascontiguousarray(times, dtype="<f4")
         frames = int(len(times_f32))
         duration = float(times[-1])
@@ -1270,11 +1360,21 @@ class MotionEngine:
         pos_all = local["local_positions"]
         rot_all = local["local_rotations"]
         scl_all = local["local_scales"]
-        rest_p_all = self._source_rest_positions
-        rest_r_all = self._source_rest_rotations
+        rest_p_all = op_pack["rest_p"] if op_pack else self._source_rest_positions
+        rest_r_all = op_pack["rest_r"] if op_pack else self._source_rest_rotations
 
         is_default_model = model_id == DEFAULT_MODEL_ID or model_id not in self._models
-        if is_default_model:
+        if op_pack is not None:
+            m_info = self._models.get(model_id, {})
+            nodes_map = m_info.get("nodes_by_name") or {}
+            bone_indices = []
+            for idx, path in enumerate(op_pack["skeleton"]["paths"]):
+                short_name = path.rsplit("/", 1)[-1]
+                if short_name and (not nodes_map or short_name in nodes_map):
+                    bone_indices.append((idx, short_name))
+            tgt_rest_map = m_info.get("rest_translations") or {}
+            hip_scale = 1.0
+        elif is_default_model:
             bone_indices = self._native_bone_indices
             tgt_rest_map = {}
             hip_scale = 1.0
@@ -1367,7 +1467,13 @@ class MotionEngine:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", motion_id):
             raise ValueError("Invalid motion identifier")
         mid = self._resolve_model_id(model_id)
-        row = self._rows.get(motion_id)
+        op_pack = self._combat_motion_packs.get(mid)
+        if op_pack and motion_id in op_pack["rows"]:
+            row = op_pack["rows"][motion_id]
+            use_op_pack = op_pack
+        else:
+            row = self._rows.get(motion_id)
+            use_op_pack = None
         if row is None:
             raise KeyError(f"Motion not found: {motion_id}")
 
@@ -1402,9 +1508,9 @@ class MotionEngine:
                 except Exception:
                     pass
 
-            times, local = self._load_source_local(row)
+            times, local = self._load_source_local(row, skeleton_count=(use_op_pack["count"] if use_op_pack else None))
             if self._native_mode:
-                metadata, binary = self._pack_native_clip(motion_id, row, times, local, model_id=mid)
+                metadata, binary = self._pack_native_clip(motion_id, row, times, local, model_id=mid, op_pack=use_op_pack)
             else:
                 body = self._retarget_body(times, local)
                 hair = None
@@ -1426,9 +1532,10 @@ class MotionEngine:
     def get_motion_bin_path(self, motion_id: str, model_id: str | None = None) -> Path:
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", motion_id):
             raise ValueError("Invalid motion identifier")
-        if motion_id not in self._rows:
-            raise KeyError(f"Motion not found: {motion_id}")
         mid = self._resolve_model_id(model_id)
+        op_pack = self._combat_motion_packs.get(mid)
+        if motion_id not in self._rows and not (op_pack and motion_id in op_pack["rows"]):
+            raise KeyError(f"Motion not found: {motion_id}")
         bin_path = self._active_cache_dir(mid) / f"{motion_id}.bin"
         if not bin_path.is_file():
             self.get_motion(motion_id, model_id=mid)
@@ -1847,6 +1954,22 @@ class StudioHandler(BaseHTTPRequestHandler):
                 engine.ensure_model(model_id)
             except Exception:
                 pass
+
+        # 0.5 Combat profile API (/api/combat/<model_id>) & combat static pack mount (/combat/<model_id>/...)
+        if path.startswith("/api/combat/"):
+            cid = unquote(path[len("/api/combat/"):]).strip("/")
+            profile = engine.get_combat_profile(cid)
+            if profile is None:
+                self._send_json({"available": False, "id": cid}, status=HTTPStatus.NOT_FOUND, head_only=head_only)
+                return
+            self._send_json({"available": True, **profile}, head_only=head_only)
+            return
+
+        if path.startswith("/combat/"):
+            rel = path[len("/combat/"):]
+            target = _safe_resolve(COMBAT_DIR, rel)
+            self._serve_file(target, head_only=head_only)
+            return
 
         # 1. Motion APIs
         if path == "/api/motions":

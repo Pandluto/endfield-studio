@@ -1,4 +1,4 @@
-import { JsspsiStudioRenderer, CAMERA_PRESETS, EXPRESSION_PRESETS } from './renderer.js?v=52';
+import { JsspsiStudioRenderer, CAMERA_PRESETS, EXPRESSION_PRESETS } from './renderer.js?v=53';
 
 /* ==========================================================================
    i18n Dictionary (简体中文 default / English toggleable live)
@@ -1157,12 +1157,15 @@ function closeModals() {
 }
 
 const MAP_WALK_SKILL_CLIP_IDS = ['si_005', 'si_006', 'si_007', 'si_008', 'si_011', 'si_012', 'si_014', 'si_015', 'si_017', '3c_dash'];
-let mapWalkSkillCache = null;
-let mapWalkSkillPackPromise = null;
-let weaponLoadedForRenderer = null;
+const combatProfileCache = new Map();
+const skillClipPackCache = new Map();
+let activeCombatProfile = null;
+let loadedWeaponSignature = '';
+let summonsLoadedForRenderer = null;
 
-async function fetchPackedMotionRaw(id) {
-  const res = await fetch(`/api/motion/${encodeURIComponent(id)}?format=packed`);
+async function fetchPackedMotionRaw(id, modelId = state.activeModelId) {
+  const q = modelId ? `&model=${encodeURIComponent(modelId)}` : '';
+  const res = await fetch(`/api/motion/${encodeURIComponent(id)}?format=packed${q}`);
   if (!res.ok) return null;
   const meta = await res.json();
   if (!meta?.binaryUrl) return null;
@@ -1172,31 +1175,106 @@ async function fetchPackedMotionRaw(id) {
   return { meta, buf };
 }
 
-async function loadMapWalkSkillPack(renderer) {
-  if (!renderer) return;
-  if (!mapWalkSkillCache) {
-    if (!mapWalkSkillPackPromise) {
-      mapWalkSkillPackPromise = (async () => {
-        const entries = await Promise.all(MAP_WALK_SKILL_CLIP_IDS.map(async (id) => [id, await fetchPackedMotionRaw(id)]));
-        const map = {};
-        for (const [id, val] of entries) {
-          if (val) map[id] = val;
-        }
-        mapWalkSkillCache = map;
-        return map;
-      })();
+async function fetchCombatProfile(modelId) {
+  const mid = modelId || 'chr_0036_jsspsi';
+  if (combatProfileCache.has(mid)) return combatProfileCache.get(mid);
+  try {
+    const res = await fetch(`/api/combat/${encodeURIComponent(mid)}`);
+    if (!res.ok) {
+      combatProfileCache.set(mid, null);
+      return null;
     }
-    await mapWalkSkillPackPromise;
+    const json = await res.json();
+    const prof = json?.available ? json : null;
+    combatProfileCache.set(mid, prof);
+    return prof;
+  } catch {
+    combatProfileCache.set(mid, null);
+    return null;
   }
-  if (mapWalkSkillCache) {
-    renderer.setSkillClips?.(mapWalkSkillCache);
+}
+
+function applySkillDockProfileUI(profile) {
+  const isDefaultJsspsi = !profile || profile.id === 'chr_0036_jsspsi';
+  const icons = profile?.icons || {};
+  const wantQ = icons.q || '/textures/vfx_jsspsi/icons/icon_skill_jsspsi_01.png';
+  const wantW = icons.w || '/textures/vfx_jsspsi/icons/icon_combo_skill_jsspsi_01.png';
+  const wantR = icons.r || '/textures/vfx_jsspsi/icons/icon_ultimate_skill_jsspsi_01.png';
+  const elQ = $('skill-icon-q');
+  const elW = $('skill-icon-w');
+  const elR = $('skill-icon-r');
+  if (elQ && elQ.getAttribute('src') !== wantQ) elQ.setAttribute('src', wantQ);
+  if (elW && elW.getAttribute('src') !== wantW) elW.setAttribute('src', wantW);
+  if (elR && elR.getAttribute('src') !== wantR) elR.setAttribute('src', wantR);
+
+  const labelMap = {
+    attack: profile?.skills?.attack?.labelZh || t('skillAutoName'),
+    q: profile?.skills?.q?.labelZh || (isDefaultJsspsi ? '断锋' : '战技'),
+    w: profile?.skills?.w?.labelZh || '连携',
+    e: profile?.skills?.e?.labelZh || '突进',
+    r: profile?.skills?.r?.labelZh || '终结技',
+  };
+  for (const [sid, btn] of Object.entries(dom.skillBtns || {})) {
+    const nm = btn?.querySelector('.skill-name');
+    if (nm && labelMap[sid]) nm.textContent = labelMap[sid];
   }
-  if (weaponLoadedForRenderer !== renderer) {
-    weaponLoadedForRenderer = renderer;
-    await Promise.all([
-      renderer.loadWeaponModel?.('/models/wpn_claym_0018_refined.glb', '/models/jsspsi_inkbrush.glb'),
-      renderer.loadSummonModels?.('/models/jsspsi_inkphantom.glb', '/models/jsspsi_inklong.glb', '/models/jsspsi_ayao.glb'),
-    ]);
+}
+
+async function loadMapWalkSkillPack(renderer, modelId = state.activeModelId) {
+  if (!renderer) return;
+  const mid = modelId || 'chr_0036_jsspsi';
+  const profile = await fetchCombatProfile(mid);
+  activeCombatProfile = profile;
+  applySkillDockProfileUI(profile);
+
+  await renderer.setCombatProfile?.(profile);
+
+  // Collect required combat clip IDs
+  let clipIds;
+  if (profile?.skills) {
+    const s = new Set(['3c_dash']);
+    for (const sk of Object.values(profile.skills)) {
+      for (const st of sk.stages || []) {
+        if (st.clipId) s.add(st.clipId);
+      }
+    }
+    clipIds = [...s];
+  } else {
+    clipIds = MAP_WALK_SKILL_CLIP_IDS;
+  }
+
+  const clipKey = `${mid}:${clipIds.join(',')}`;
+  let clipMap = skillClipPackCache.get(clipKey);
+  if (!clipMap) {
+    const entries = await Promise.all(clipIds.map(async (cid) => [cid, await fetchPackedMotionRaw(cid, mid)]));
+    clipMap = {};
+    for (const [cid, val] of entries) {
+      if (val) clipMap[cid] = val;
+    }
+    skillClipPackCache.set(clipKey, clipMap);
+  }
+  renderer.setSkillClips?.(clipMap);
+
+  const mainUrl = profile
+    ? (profile.weapons?.main?.url || null)
+    : '/models/wpn_claym_0018_refined.glb';
+  const offhandUrl = profile
+    ? (profile.weapons?.offhand?.url || null)
+    : '/models/jsspsi_inkbrush.glb';
+  const wSig = `${mid}|${mainUrl || ''}|${offhandUrl || ''}`;
+  if (loadedWeaponSignature !== wSig) {
+    loadedWeaponSignature = wSig;
+    if (mainUrl || offhandUrl) {
+      await renderer.loadWeaponModel?.(mainUrl, offhandUrl);
+    } else {
+      renderer.clearWeaponModels?.();
+    }
+  }
+
+  const needsJsspsiSummons = !profile || profile.id === 'chr_0036_jsspsi' || Boolean(profile.summons);
+  if (needsJsspsiSummons && summonsLoadedForRenderer !== renderer) {
+    summonsLoadedForRenderer = renderer;
+    await renderer.loadSummonModels?.('/models/jsspsi_inkphantom.glb', '/models/jsspsi_inklong.glb', '/models/jsspsi_ayao.glb');
   }
 }
 
@@ -1280,19 +1358,26 @@ function updateMapWalkHudUI(walkState = null) {
     }
     if (id === 'attack') {
       const bEl = $('skill-badge-attack');
-      if (bEl) bEl.textContent = `${((combat?.comboStep ?? 0) % 5) + 1}/5`;
+      const maxAtk = combat?.comboMax || 5;
+      if (bEl) bEl.textContent = `${((combat?.comboStep ?? 0) % maxAtk) + 1}/${maxAtk}`;
     } else if (id === 'q') {
       const bEl = $('skill-badge-q');
+      const qMax = combat?.qMaxStages ?? (activeCombatProfile?.skills?.q?.stages?.length || 3);
       if (bEl) {
-        const qStage = ((combat?.qStage ?? 1) - 1) % 3 + 1;
-        bEl.textContent = `${qStage}/3`;
-        bEl.classList.remove('hidden');
+        if (qMax > 1) {
+          const qStage = ((combat?.qStage ?? 1) - 1) % qMax + 1;
+          bEl.textContent = `${qStage}/${qMax}`;
+          bEl.classList.remove('hidden');
+        } else {
+          bEl.classList.add('hidden');
+        }
       }
       const qIconEl = $('skill-icon-q');
       if (qIconEl) {
-        const wantSrc = combat?.qRecast
-          ? '/textures/vfx_jsspsi/icons/icon_skill_jsspsi_02.png'
-          : '/textures/vfx_jsspsi/icons/icon_skill_jsspsi_01.png';
+        const wantSrc = activeCombatProfile?.icons?.q
+          || (combat?.qRecast
+            ? '/textures/vfx_jsspsi/icons/icon_skill_jsspsi_02.png'
+            : '/textures/vfx_jsspsi/icons/icon_skill_jsspsi_01.png');
         if (qIconEl.getAttribute('src') !== wantSrc) qIconEl.setAttribute('src', wantSrc);
       }
     }
@@ -2168,7 +2253,7 @@ async function selectModelById(id) {
         const bundle = await loadMapWalkClips(id);
         if (seq !== state.modelSwitchSeq) return;
         studio?.setWalkClips?.(bundle.walkMeta, bundle.walkBuf, bundle.idleMeta, bundle.idleBuf, bundle.runMeta, bundle.runBuf, bundle.sprintMeta, bundle.sprintBuf);
-        if (mapWalkSkillCache) studio?.setSkillClips?.(mapWalkSkillCache);
+        await loadMapWalkSkillPack(studio, id);
       } catch (err) {
         console.warn('[JsspsiStudio] Walk clip reload skipped:', err);
       }
