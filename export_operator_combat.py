@@ -128,7 +128,7 @@ OPERATOR_PRESETS: dict[str, dict] = {
                 "color": 0x0284C7,
                 "coreColor": 0x7DD3FC,
                 "stages": [
-                    {"clipId": "tt_q", "cd": 1.4, "dur": 1.38, "cancelAt": 0.78, "hitAt": 0.36, "range": 12.0, "radius": 3.2, "projectile": True, "muzzleBone": "wep_R", "boltColor": 0x38BDF8, "shakeAmp": 0.10, "shakeDur": 0.20},
+                    {"clipId": "tt_q", "cd": 1.4, "dur": 1.55, "cancelAt": 0.95, "hitAt": 0.36, "range": 12.0, "radius": 3.2, "projectile": True, "muzzleBone": "wep_R", "boltColor": 0x38BDF8, "shakeAmp": 0.10, "shakeDur": 0.20},
                 ],
             },
             "w": {
@@ -142,7 +142,7 @@ OPERATOR_PRESETS: dict[str, dict] = {
                 "color": 0x06B6D4,
                 "coreColor": 0x67E8F9,
                 "stages": [
-                    {"clipId": "tt_w", "cd": 10.0, "dur": 1.35, "cancelAt": 0.82, "hitAt": 0.45, "range": 12.0, "radius": 5.0, "shakeAmp": 0.14, "shakeDur": 0.24},
+                    {"clipId": "tt_w", "cd": 10.0, "dur": 1.85, "cancelAt": 1.15, "hitAt": 0.45, "range": 12.0, "radius": 5.0, "shakeAmp": 0.14, "shakeDur": 0.24},
                 ],
             },
             "e": {
@@ -281,6 +281,337 @@ def extract_skeleton_and_crc(game, manifest, char_id: str) -> tuple[dict, dict[i
     return skel, crc_to_idx
 
 
+def _q_norm(q: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    n = math.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3])
+    if n < 1e-12:
+        return (0.0, 0.0, 0.0, 1.0)
+    return (q[0] / n, q[1] / n, q[2] / n, q[3] / n)
+
+
+def _q_mul(a: tuple[float, float, float, float], b: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
+
+
+def _q_inv(q: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    return (-q[0], -q[1], -q[2], q[3])
+
+
+def _q_rot_vec(q: tuple[float, float, float, float], v: tuple[float, float, float]) -> tuple[float, float, float]:
+    qx, qy, qz, qw = q
+    vx, vy, vz = v
+    tx = 2.0 * (qy * vz - qz * vy)
+    ty = 2.0 * (qz * vx - qx * vz)
+    tz = 2.0 * (qx * vy - qy * vx)
+    return (
+        vx + qw * tx + (qy * tz - qz * ty),
+        vy + qw * ty + (qz * tx - qx * tz),
+        vz + qw * tz + (qx * ty - qy * tx),
+    )
+
+
+def _rotvec_to_q(rx: float, ry: float, rz: float) -> tuple[float, float, float, float]:
+    ang = math.sqrt(rx * rx + ry * ry + rz * rz)
+    if ang < 1e-8:
+        return (0.5 * rx, 0.5 * ry, 0.5 * rz, 1.0)
+    ha = 0.5 * ang
+    s = math.sin(ha) / ang
+    return (rx * s, ry * s, rz * s, math.cos(ha))
+
+
+def _mat_cols_to_q(cx: tuple[float, float, float], cy: tuple[float, float, float], cz: tuple[float, float, float]) -> tuple[float, float, float, float]:
+    m00, m10, m20 = cx
+    m01, m11, m21 = cy
+    m02, m12, m22 = cz
+    tr = m00 + m11 + m22
+    if tr > 0.0:
+        s = math.sqrt(tr + 1.0) * 2.0
+        return _q_norm(((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s))
+    if m00 > m11 and m00 > m22:
+        s = math.sqrt(1.0 + m00 - m11 - m22) * 2.0
+        return _q_norm((0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s))
+    if m11 > m22:
+        s = math.sqrt(1.0 + m11 - m00 - m22) * 2.0
+        return _q_norm(((m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s))
+    s = math.sqrt(1.0 + m22 - m00 - m11) * 2.0
+    return _q_norm(((m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s))
+
+
+_HUMANOID_MUSCLE_MAP: dict[int, tuple[int | None, int | None, int | None]] = {
+    1: (65, 64, 63),      # L_Thigh
+    2: (76, 75, 74),      # R_Thigh
+    3: (None, None, 66),  # L_Calf
+    4: (None, None, 77),  # R_Calf
+    5: (67, 69, 68),      # L_Foot (twist from L_Calf)
+    6: (78, 80, 79),      # R_Foot (twist from R_Calf)
+    7: (44, 43, 42),      # Spine
+    8: (47, 46, 45),      # Spine1 (Chest)
+    9: (50, 49, 48),      # Spine2 (UpperChest)
+    10: (53, 52, 51),     # Neck
+    11: (56, 55, 54),     # Head
+    12: (None, 86, 85),   # L_Clavicle
+    13: (None, 95, 94),   # R_Clavicle
+    14: (89, 88, 87),     # L_UpperArm
+    15: (98, 97, 96),     # R_UpperArm
+    16: (None, None, 90), # L_Forearm
+    17: (None, None, 99), # R_Forearm
+    18: (91, 93, 92),     # L_Hand (twist from L_Forearm)
+    19: (100, 102, 101),  # R_Hand (twist from R_Forearm)
+    20: (None, None, 70), # L_Toes
+    21: (None, None, 81), # R_Toes
+}
+_TWIST_PARENT_HI: dict[int, int] = {5: 3, 6: 4, 18: 16, 19: 17}
+
+
+def find_operator_avatar(game, manifest, char_id: str) -> dict | None:
+    """Locate and prepare the operator's Unity Avatar metadata for Humanoid muscle decoding."""
+    short = char_id.split("_")[-1].lower()
+    cand_paths = [
+        a for a in manifest.scan()
+        if "avatar" in a.path.lower() and (short in a.path.lower() or char_id.lower() in a.path.lower()) and "face" not in a.path.lower() and "ear" not in a.path.lower()
+    ]
+    cand_paths.sort(key=lambda a: (0 if f"sk_actor_{short}" in a.path.lower() else 1, len(a.path)))
+    for a in cand_paths:
+        env = load_with_deps(manifest, game, a.bundle)
+        for o in env.objects:
+            if o.type.name == "Avatar":
+                td = o.read_typetree()
+                av = td.get("m_Avatar") or {}
+                hum = (av.get("m_Human") or {}).get("data") or {}
+                hskel = (hum.get("m_Skeleton") or {}).get("data") or {}
+                askel = (av.get("m_AvatarSkeleton") or {}).get("data") or {}
+                apose = ((av.get("m_AvatarSkeletonPose") or {}).get("data") or {}).get("m_X") or []
+                if not hskel or not askel or not apose:
+                    continue
+                tos = dict(td.get("m_TOS") or [])
+                h_idx = hum.get("m_HumanBoneIndex") or []
+                hs_arr = av.get("m_HumanSkeletonIndexArray") or []
+                h_nodes = hskel.get("m_Node") or []
+                axes_arr = hskel.get("m_AxesArray") or []
+                a_nodes = askel.get("m_Node") or []
+                a_ids = askel.get("m_ID") or []
+                h2ai: dict[int, int] = {}
+                h2ax: dict[int, dict] = {}
+                h2bname: dict[int, str] = {}
+                for hi in range(min(22, len(h_idx))):
+                    si_h = int(h_idx[hi])
+                    if si_h < 0 or si_h >= len(hs_arr):
+                        continue
+                    ai = int(hs_arr[si_h])
+                    ax_id = int(h_nodes[si_h]["m_AxesId"])
+                    if ax_id < 0 or ax_id >= len(axes_arr):
+                        continue
+                    nid = a_ids[ai]
+                    bname = (tos.get(nid) or "").rsplit("/", 1)[-1]
+                    if not bname:
+                        continue
+                    h2ai[hi] = ai
+                    h2ax[hi] = axes_arr[ax_id]
+                    h2bname[hi] = bname
+                if 0 not in h2ai:
+                    continue
+                ai_children: dict[int, list[int]] = {}
+                for idx_a, nd in enumerate(a_nodes):
+                    ai_children.setdefault(int(nd["m_ParentId"]), []).append(idx_a)
+                return {
+                    "scale": float(hum.get("m_Scale") or 1.0),
+                    "masses": [float(x) for x in (hum.get("m_HumanBoneMass") or [])],
+                    "a_nodes": a_nodes,
+                    "apose": apose,
+                    "ai_children": ai_children,
+                    "h2ai": h2ai,
+                    "h2ax": h2ax,
+                    "h2bname": h2bname,
+                }
+    return None
+
+
+def _reconstruct_humanoid_tracks(
+    dll,
+    clip_dict: dict,
+    avatar: dict,
+    skel: dict,
+    times: list[float],
+) -> tuple[dict[int, list[tuple[float, float, float]]], dict[int, list[tuple[float, float, float, float]]]]:
+    """Decode ACL FloatBufferData (Humanoid Muscles + RootMotion) into skeleton bone pos/rot frames."""
+    acl_buf = clip_dict.get("m_AclCompressedBuffer") or {}
+    fb = bytes(acl_buf.get("FloatBufferData") or b"")
+    nf = int(acl_buf.get("FloatCurveCount") or 0)
+    if not fb or nf <= 0:
+        return {}, {}
+    gb = (clip_dict.get("m_ClipBindingConstant") or {}).get("genericBindings") or []
+    t95_attrs = [int(b["attribute"]) for b in gb if b.get("typeID") == 95]
+    if len(t95_attrs) < 103 or len(t95_attrs) != nf:
+        return {}, {}
+    attr_col = {attr: col for col, attr in enumerate(t95_attrs)}
+    if 10 not in attr_col or 42 not in attr_col:
+        return {}, {}
+
+    n_frames = len(times)
+    times_c = (ctypes.c_float * n_frames)(*times)
+    out_buf = (ctypes.c_float * (n_frames * nf))()
+    if dll.acl_decode_float1(fb, len(fb), times_c, n_frames, out_buf) != 0:
+        return {}, {}
+
+    # Map bone short name -> primary Bip001 skeleton index
+    name_to_skel: dict[str, int] = {}
+    for si_s, path in enumerate(skel["paths"]):
+        short = path.rsplit("/", 1)[-1]
+        if "/Bip001" in path and short not in name_to_skel:
+            name_to_skel[short] = si_s
+
+    h2ai = avatar["h2ai"]
+    h2ax = avatar["h2ax"]
+    h2bname = avatar["h2bname"]
+    apose = avatar["apose"]
+    a_nodes = avatar["a_nodes"]
+    ai_children = avatar["ai_children"]
+    masses = avatar["masses"]
+    scale = avatar["scale"]
+    ai2hi = {ai: hi for hi, ai in h2ai.items()}
+    ai_0 = h2ai[0]
+
+    # Precompute Avatar skeleton pose tuples & axes quaternions
+    def _qt(d): return (float(d["x"]), float(d["y"]), float(d["z"]), float(d["w"]))
+    def _vt(d): return (float(d["x"]), float(d["y"]), float(d["z"]))
+    apose_q = [_qt(x["q"]) for x in apose]
+    apose_p = [_vt(x["t"]) for x in apose]
+    ax_cache: dict[int, tuple] = {}
+    for hi, ax in h2ax.items():
+        ax_cache[hi] = (
+            _qt(ax["m_PreQ"]),
+            _qt(ax["m_PostQ"]),
+            _q_inv(_qt(ax["m_PostQ"])),
+            ax["m_Sgn"],
+            ax["m_Limit"]["m_Min"],
+            ax["m_Limit"]["m_Max"],
+            float(ax.get("m_Length") or 0.0),
+        )
+
+    # Traverse order inside Bip001 subtree for FK
+    fk_order: list[tuple[int, int, int | None]] = []
+    bfs = list(ai_children.get(ai_0, []))
+    while bfs:
+        ai = bfs.pop(0)
+        pi = int(a_nodes[ai]["m_ParentId"])
+        fk_order.append((ai, pi, ai2hi.get(ai)))
+        bfs.extend(ai_children.get(ai, []))
+
+    pos_out: dict[int, list[tuple[float, float, float]]] = {}
+    rot_out: dict[int, list[tuple[float, float, float, float]]] = {}
+    s_bip = name_to_skel.get(h2bname[0])
+    if s_bip is not None:
+        pos_out[s_bip] = []
+        rot_out[s_bip] = []
+    hi_skel: dict[int, int] = {}
+    for hi, bname in h2bname.items():
+        if hi == 0:
+            continue
+        si_s = name_to_skel.get(bname)
+        if si_s is not None:
+            hi_skel[hi] = si_s
+            rot_out[si_s] = []
+
+    def _fv(base: int, attr: int | None) -> float:
+        if attr is None:
+            return 0.0
+        col = attr_col.get(attr)
+        return float(out_buf[base + col]) if col is not None else 0.0
+
+    def _rad(val: float, mn: float, mx: float, sg: float) -> float:
+        return val * (mx if val >= 0.0 else -mn) * sg
+
+    for fi in range(n_frames):
+        base = fi * nf
+        hi_loc_q: dict[int, tuple[float, float, float, float]] = {}
+        for hi, (mxi, myi, mzi) in _HUMANOID_MUSCLE_MAP.items():
+            if hi not in ax_cache:
+                continue
+            pre_q, _, post_inv, sgn, lmin, lmax, _ = ax_cache[hi]
+            if hi in _TWIST_PARENT_HI and _TWIST_PARENT_HI[hi] in ax_cache:
+                _, _, _, sx_p, min_p, max_p, _ = ax_cache[_TWIST_PARENT_HI[hi]]
+                rx = _rad(_fv(base, mxi), float(min_p["x"]), float(max_p["x"]), float(sx_p["x"]))
+            else:
+                rx = _rad(_fv(base, mxi), float(lmin["x"]), float(lmax["x"]), float(sgn["x"]))
+            ry = _rad(_fv(base, myi), float(lmin["y"]), float(lmax["y"]), float(sgn["y"]))
+            rz = _rad(_fv(base, mzi), float(lmin["z"]), float(lmax["z"]), float(sgn["z"]))
+            q_sw = _rotvec_to_q(0.0, ry, rz)
+            q_tw = _rotvec_to_q(rx, 0.0, 0.0)
+            q_m = _q_mul(q_tw, q_sw) if hi in _TWIST_PARENT_HI else _q_mul(q_sw, q_tw)
+            qloc = _q_norm(_q_mul(_q_mul(pre_q, q_m), post_inv))
+            hi_loc_q[hi] = qloc
+            if hi in hi_skel:
+                rot_out[hi_skel[hi]].append(qloc)
+
+        # FK inside Bip001 frame to recover COM and BodyOrientation
+        wp: dict[int, tuple[float, float, float]] = {ai_0: (0.0, 0.0, 0.0)}
+        wr: dict[int, tuple[float, float, float, float]] = {ai_0: (0.0, 0.0, 0.0, 1.0)}
+        for ai, pi, hi in fk_order:
+            lq = hi_loc_q[hi] if (hi is not None and hi in hi_loc_q) else apose_q[ai]
+            wr[ai] = _q_mul(wr[pi], lq)
+            rx_p, ry_p, rz_p = _q_rot_vec(wr[pi], apose_p[ai])
+            px_p, py_p, pz_p = wp[pi]
+            wp[ai] = (px_p + rx_p, py_p + ry_p, pz_p + rz_p)
+
+        if s_bip is not None:
+            pL_h, pR_h = wp[h2ai[1]], wp[h2ai[2]]
+            pL_s, pR_s = wp[h2ai[14]], wp[h2ai[15]]
+            ux = 0.5 * (pL_s[0] + pR_s[0]) - 0.5 * (pL_h[0] + pR_h[0])
+            uy = 0.5 * (pL_s[1] + pR_s[1]) - 0.5 * (pL_h[1] + pR_h[1])
+            uz = 0.5 * (pL_s[2] + pR_s[2]) - 0.5 * (pL_h[2] + pR_h[2])
+            un = math.sqrt(ux * ux + uy * uy + uz * uz) or 1.0
+            vy = (ux / un, uy / un, uz / un)
+
+            rlx = (pR_h[0] - pL_h[0]) + (pR_s[0] - pL_s[0])
+            rly = (pR_h[1] - pL_h[1]) + (pR_s[1] - pL_s[1])
+            rlz = (pR_h[2] - pL_h[2]) + (pR_s[2] - pL_s[2])
+            # Cross(v_rl, v_y) -> Forward (+Z)
+            fx = rly * vy[2] - rlz * vy[1]
+            fy = rlz * vy[0] - rlx * vy[2]
+            fz = rlx * vy[1] - rly * vy[0]
+            fn = math.sqrt(fx * fx + fy * fy + fz * fz) or 1.0
+            vz = (fx / fn, fy / fn, fz / fn)
+            # Cross(v_y, v_z) -> Right (+X)
+            xx = vy[1] * vz[2] - vy[2] * vz[1]
+            xy = vy[2] * vz[0] - vy[0] * vz[2]
+            xz = vy[0] * vz[1] - vy[1] * vz[0]
+            xn = math.sqrt(xx * xx + xy * xy + xz * xz) or 1.0
+            vx = (xx / xn, xy / xn, xz / xn)
+            q_body_in_hips = _mat_cols_to_q(vx, vy, vz)
+
+            cx, cy, cz, tot_m = 0.0, 0.0, 0.0, 0.0
+            for hi, ai in h2ai.items():
+                _, q_post, _, _, _, _, b_len = ax_cache[hi]
+                dx, dy, dz = _q_rot_vec(_q_mul(wr[ai], q_post), (1.0, 0.0, 0.0))
+                px_b, py_b, pz_b = wp[ai]
+                m = masses[hi] if hi < len(masses) else 0.0
+                cx += m * (px_b + 0.5 * b_len * dx)
+                cy += m * (py_b + 0.5 * b_len * dy)
+                cz += m * (pz_b + 0.5 * b_len * dz)
+                tot_m += m
+            if tot_m > 1e-8:
+                com = (cx / tot_m, cy / tot_m, cz / tot_m)
+            else:
+                com = (0.0, 0.0, 0.0)
+
+            r_rq = (_fv(base, 3), _fv(base, 4), _fv(base, 5), _fv(base, 6))
+            r_bq = (_fv(base, 10), _fv(base, 11), _fv(base, 12), _fv(base, 13))
+            q_hips = _q_norm(_q_mul(_q_mul(r_rq, r_bq), _q_inv(q_body_in_hips)))
+            rx_c, ry_c, rz_c = _q_rot_vec(q_hips, com)
+            bt = (_fv(base, 7) * scale, _fv(base, 8) * scale, _fv(base, 9) * scale)
+            p_hips = (bt[0] - rx_c, bt[1] - ry_c, bt[2] - rz_c)
+            pos_out[s_bip].append(p_hips)
+            rot_out[s_bip].append(q_hips)
+
+    return pos_out, rot_out
+
+
 def export_acl_clip_to_npz(
     dll,
     game,
@@ -289,6 +620,7 @@ def export_acl_clip_to_npz(
     skel: dict,
     crc_to_idx: dict[int, int],
     out_npz_path: Path,
+    avatar: dict | None = None,
 ) -> tuple[int, float]:
     """Decode one ACL AnimationClip from VFS into compact delta-indexed .motion.npz."""
     hits = [a for a in manifest.scan() if a.path.lower() == clip_asset_path.lower()]
@@ -373,6 +705,20 @@ def export_acl_clip_to_npz(
         if s_anim:
             scl_indices.append(s_idx)
             scl_cols[s_idx] = s_frames
+
+    # Overlay decoded Unity Humanoid Muscle + Bip001 RootMotion tracks when available
+    if avatar is not None:
+        hum_pos, hum_rot = _reconstruct_humanoid_tracks(dll, clip_dict, avatar, skel, times)
+        for s_idx, p_frames in hum_pos.items():
+            if s_idx not in pos_cols:
+                pos_indices.append(s_idx)
+            pos_cols[s_idx] = p_frames
+        for s_idx, r_frames in hum_rot.items():
+            if s_idx not in rot_cols:
+                rot_indices.append(s_idx)
+            rot_cols[s_idx] = r_frames
+        pos_indices.sort()
+        rot_indices.sort()
 
     # Pack arrays in exact (F, K, C) row-major float32 layout
     pos_base_raw = struct.pack(f"<{n_skel * 3}f", *(c for v in rest_p for c in v))
@@ -652,11 +998,13 @@ def export_operator_combat(char_id: str) -> int:
     res_w = export_static_weapon_glb(game, manifest, main_wpn, main_glb)
     print(f"  Exported weapon {main_wpn}.glb: {res_w['bytes']} bytes, meshes={res_w['meshes']}")
 
-    # 3. Decode ACL battle & idle/relax animations
+    # 3. Decode ACL battle & idle/relax animations (TransformBufferData + Humanoid FloatBufferData)
+    avatar = find_operator_avatar(game, manifest, char_id)
+    print(f"  Humanoid Avatar loaded: {avatar is not None}")
     motion_rows = []
     for clip_id, (asset_path, title_zh, title_en, loop, cat) in preset["clipSources"].items():
         npz_name = f"{clip_id}.motion.npz"
-        n_frames, dur = export_acl_clip_to_npz(dll, game, manifest, asset_path, skel, crc_to_idx, motions_dir / npz_name)
+        n_frames, dur = export_acl_clip_to_npz(dll, game, manifest, asset_path, skel, crc_to_idx, motions_dir / npz_name, avatar=avatar)
         print(f"  Motion {clip_id}: frames={n_frames}, dur={dur:.3f}s")
         motion_rows.append({
             "id": clip_id,

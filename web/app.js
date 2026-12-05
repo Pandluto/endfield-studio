@@ -1,4 +1,4 @@
-import { JsspsiStudioRenderer, CAMERA_PRESETS, EXPRESSION_PRESETS } from './renderer.js?v=53';
+import { JsspsiStudioRenderer, CAMERA_PRESETS, EXPRESSION_PRESETS } from './renderer.js?v=54';
 
 /* ==========================================================================
    i18n Dictionary (简体中文 default / English toggleable live)

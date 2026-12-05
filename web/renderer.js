@@ -3,8 +3,8 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MagicaClothSolver } from './magicacloth.js';
-import { TopDown3CController, dampScalar } from './controller_3c.js?v=53';
-import { EndfieldVfxEngine } from './endfield_vfx.js?v=53';
+import { TopDown3CController, dampScalar } from './controller_3c.js?v=54';
+import { EndfieldVfxEngine } from './endfield_vfx.js?v=54';
 import {
   WarfarinShadowRig,
   WarfarinSceneDepthRig,
@@ -5880,6 +5880,9 @@ export class JsspsiStudioRenderer {
     if (s.clip.bipPosBinding) {
       s.clip.bipPosBinding.bone.position.x = 0;
       s.clip.bipPosBinding.bone.position.z = 0;
+      if (s.clip.bipPosBinding.bone.position.y < 0.38) {
+        s.clip.bipPosBinding.bone.position.y = 0.38;
+      }
     }
     if (this.packedExpression) {
       this._evaluatePacked(this.packedExpression, 0);

@@ -325,7 +325,7 @@ export class EndfieldVfxEngine {
     if (this.loadingPromise) return this.loadingPromise;
     this.loadingPromise = (async () => {
       try {
-        const res = await fetch(`${this.baseUrl}/pack.json?v=53`);
+        const res = await fetch(`${this.baseUrl}/pack.json?v=54`);
         if (!res.ok) throw new Error(`VFX pack HTTP ${res.status}`);
         this.pack = await res.json();
 
@@ -546,6 +546,9 @@ export class EndfieldVfxEngine {
       p_fxbat_jsspsi_ultskill_trail_b: 0.55,
       p_fxbat_jsspsi_ultskill_trail_w: 0.55,
       // Tangtang (chr_0027_tangtang) arena scales
+      p_fxbat_tangtang_attack_01_hit_01: 0.55,
+      p_fxbat_tangtang_attack_03_hit_01: 0.55,
+      p_fxbat_tangtang_attack_05_hit_01: 0.65,
       p_fxbat_tangtang_attack_03_start_02: 0.55,
       p_fxbat_tangtang_attack_03_wind: 0.50,
       p_fxbat_tangtang_attack_05_absorb: 0.52,
@@ -554,9 +557,10 @@ export class EndfieldVfxEngine {
       p_fxbat_tangtang_skill_tornado_loop: 0.72,
       p_fxbat_tangtang_skill_tornado_out: 0.48,
       p_fxbat_tangtang_combo_skill_trail_01: 0.55,
-      p_fxbat_tangtang_battle_combo_skill_start_01: 0.22,
-      p_fxbat_tangtang_battle_combo_skill_start_01_hand_03: 0.16,
-      p_fxbat_tangtang_combo_skill_water_05: 0.30,
+      p_fxbat_tangtang_battle_combo_skill_start_01: 0.35,
+      p_fxbat_tangtang_battle_combo_skill_start_01_hand_03: 0.24,
+      p_fxbat_tangtang_combo_skill_water_03_start_hit: 0.48,
+      p_fxbat_tangtang_combo_skill_water_05: 0.14,
       p_fxbat_tangtang_skill_ult_fazhen_kuo: 0.45,
       p_fxbat_tangtang_ultskill_live_start: 0.35,
       p_fxbat_tangtang_ultskill_live_loop: 0.26,
